@@ -1237,6 +1237,22 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .cd-saldo .rt-aviso { background: rgba(255, 255, 255, 0.12); color: var(--saldo-fg); margin: 4px 0 0; }
 .cd-saldo .rt-aviso.acima { background: rgba(239, 159, 39, 0.28); }
 .cd-saldo .rt-aviso.abaixo { background: rgba(93, 202, 165, 0.25); }
+/* Vaquinha */
+.vq-aviso { background: color-mix(in srgb, var(--pri) 14%, var(--card)); margin: 4px 0 10px; gap: 6px; }
+.vq-aviso p { margin: 0; font-size: 0.92rem; }
+.vq-bts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.vq-aviso .btn-pri { background: var(--pri); color: var(--pri-fg); border-color: var(--pri); }
+.vq-mais { color: var(--mut); font-size: 0.78rem; }
+.vq-lista, .vq-quem { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow: auto; }
+.vq-lista li label { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--lin); }
+.vq-lista li span { flex: 1; display: flex; flex-direction: column; }
+.vq-lista small, .vq-quem small { color: var(--mut); font-size: 0.78rem; }
+.vq-tot { margin: 0; font-size: 0.9rem; }
+.vq-barra { height: 8px; border-radius: 4px; background: var(--trk); overflow: hidden; }
+.vq-barra i { display: block; height: 100%; background: var(--pri); }
+.vq-dica { margin: 0; font-size: 0.78rem; }
+.vq-quem { max-height: 30vh; }
+.vq-quem li { display: flex; justify-content: space-between; gap: 8px; font-size: 0.88rem; padding: 5px 0; border-top: 1px solid var(--lin); }
 /* Categorias em árvore (Ajustes) */
 .arv-ramo { font-size: 0.78rem; color: var(--mut); text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 0 4px; }
 .arv-no { appearance: none; display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 0.95rem; text-align: left; padding: 9px 8px; border-radius: 10px; cursor: pointer; }

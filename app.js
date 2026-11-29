@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.8.0';
+  const VERSAO = '2.8.1';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 

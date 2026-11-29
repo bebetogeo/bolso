@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.8.1';
+  const VERSAO = '2.8.2';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -18,7 +18,7 @@
     'transporte:app': 'UBER|99APP|99 POP|99POP|99 RIDE|99 TAXI|99TAXI|99 APP|CABIFY|INDRIVE|TAXI=|TAXIS=',
     'transporte:combustivel': 'IPIRANGA|SHELL|POSTO=|POSTOS=|AUTO POSTO|AUTOPOSTO|PETROBRAS|COMBUST|RAIZEN|ALE COMBUSTIVEIS|ABASTEC|GNV=',
     'transporte:pedagio': 'SEM PARAR|SEMPARAR|VELOE|CONECTCAR|MOVE MAIS|TAGGY|ESTACIONAMENTO|ESTACIONAM|ESTAPAR|PARKING|ROTATIVO|ZUL DIGITAL|INDIGO ESTAC|MULTIPARK|PEDAGIO|ARTERIS|ECOVIAS|AUTOBAN|NOVADUTRA',
-    'transporte:manutencao': 'OFICINA|BORRACHARIA|AUTO PECAS|AUTOPECAS|LAVA JATO|LAVAJATO|LAVA RAPIDO|PNEUS=|PNEU=|MECANICA|AUTO CENTER|AUTOCENTER|FUNILARIA|DPASCHOAL|AUTOZONE',
+    'transporte:manutencao': 'OFICINA MEC|OFICINA DE=|OFICINA AUTO|AUTO OFICINA|OFICINA DO CARRO|OFICINA DA MOTO|OFICINA MOTO|BORRACHARIA|AUTO PECAS|AUTOPECAS|LAVA JATO|LAVAJATO|LAVA RAPIDO|PNEUS=|PNEU=|MECANICA|AUTO CENTER|AUTOCENTER|FUNILARIA|DPASCHOAL|AUTOZONE',
     'seguros:carro': 'SEGURO AUTO|PORTO SEGURO AUTO|YOUSE|AZUL SEGURO|AZUL SEGUROS|SEGURO VEICULO|TOKIO MARINE AUTO|HDI SEGUROS|ALLIANZ AUTO',
     'seguros:vida': 'SEGURO DE VIDA|SEGURO VIDA|PRUDENTIAL|METLIFE|MONGERAL|ICATU SEGUROS|MAPFRE VIDA|AZOS=',
     'seguros:residencial': 'SEGURO RESIDENCIAL|SEGURO RESID|SEGURO CASA|SEGURO FIANCA|SEGURO INCENDIO',
@@ -601,7 +601,10 @@
   };
   function casaRegra(alvo, texto, inteira, daUsuaria = false, bruto = '') {
     const t = norm(texto).replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
-    const casa = x => Boolean(x) && alvo.includes(` ${x}${inteira ? ' ' : ''}`);
+    // Regra dela casa pelo começo da palavra ("MARCOS AZEV" pega "MARCOS AZEVEDO", que o banco corta),
+    // mas regra de uma palavra só e curta (até 4 letras) tem de ser a palavra inteira: "PAO" não pega "PAOLA".
+    const curta = x => daUsuaria && !x.includes(' ') && x.length <= 4;
+    const casa = x => Boolean(x) && alvo.includes(` ${x}${inteira || curta(x) ? ' ' : ''}`);
     if (casa(t)) return true;
     if (!daUsuaria || !BolsoIA.semPrefixoRegra) return false;
     const sem = BolsoIA.semPrefixoRegra(t);

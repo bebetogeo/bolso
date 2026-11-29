@@ -1278,7 +1278,10 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .ctm { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--mut); }
 #cardCats .subs { display: none; margin: 6px 0 2px 8px; padding-left: 10px; border-left: 2px solid; font-size: 0.82rem; color: var(--mut); }
 #cardCats .ct.open .subs { display: block; }
-#cardCats .subs div { display: flex; justify-content: space-between; padding: 3px 0; }
+#cardCats .subs div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+#cardCats .subs div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#cardCats .subs div .num { white-space: nowrap; }
+#cardCats .ct-ver { display: inline-block; margin-top: 4px; padding: 4px 0; font-size: 0.82rem; }
 #cardOrc .cd-tt { font-size: 0.95rem; }
 .cd-saldo .saldo-big { color: var(--saldo-fg); }
 #cardCats .barra-cats + .ct { border-top: 0; }

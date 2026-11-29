@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.8.2';
+  const VERSAO = '2.8.3';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -4034,7 +4034,10 @@
       pessoas: state.pessoas,
       lancamentos: state.lancamentos
     };
-    baixar(`bolso-backup-${hojeStr()}.json`, JSON.stringify(payload), 'application/json');
+    // Com a hora no nome: duas cópias no mesmo dia não viram "(1)" e "(2)" difíceis de distinguir no celular
+    const agora = new Date();
+    const hm = `${String(agora.getHours()).padStart(2, '0')}h${String(agora.getMinutes()).padStart(2, '0')}`;
+    baixar(`bolso-backup-${hojeStr()}-${hm}.json`, JSON.stringify(payload), 'application/json');
     localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
     toast('Cópia de segurança salva');
     render();
@@ -4050,13 +4053,31 @@
       }
       // Restaurar troca tudo o que está no app: confirma antes (escolher o arquivo errado apagaria os dados)
       const atuais = state.exemplo ? 0 : state.lancamentos.length;
-      if (atuais) {
+      // De quando é a cópia e o que tem nela, para ela reconhecer o arquivo certo
+      const quando = data.exportadoEm ? new Date(data.exportadoEm) : null;
+      const quandoTxt = quando && !isNaN(quando)
+        ? `${quando.toLocaleDateString('pt-BR')} às ${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+        : 'data desconhecida';
+      const nCats = data.categorias.length;
+      const nSubs = data.categorias.reduce((a, c) => a + ((c.subs || []).length), 0);
+      const resumo = `Cópia de ${quandoTxt}: ${data.lancamentos.length} lançamentos, ${nCats} categorias e ${nSubs} subcategorias.`;
+      // Categorias e subcategorias que estão aqui e sumiriam com a cópia (sinal de cópia mais antiga)
+      const nomesDe = cats => new Set(cats.flatMap(c => [norm(c.nome), ...(c.subs || []).map(x => `${norm(c.nome)} > ${norm(x.nome)}`)]));
+      const naCopia = nomesDe(data.categorias);
+      const somem = state.exemplo ? [] : state.categorias.flatMap(c => [
+        ...(naCopia.has(norm(c.nome)) ? [] : [c.nome]),
+        ...(c.subs || []).filter(x => !naCopia.has(`${norm(c.nome)} > ${norm(x.nome)}`) && naCopia.has(norm(c.nome))).map(x => `${c.nome} > ${x.nome}`)
+      ]);
+      const avisos = [];
+      if (atuais > data.lancamentos.length) avisos.push(`O app tem ${atuais} lançamentos agora e a cópia tem ${data.lancamentos.length}: pode ser uma cópia mais antiga.`);
+      if (somem.length) avisos.push(`Estas categorias estão aqui e não estão na cópia (vão sumir): ${somem.slice(0, 6).join(', ')}${somem.length > 6 ? '…' : ''}.`);
+      if (atuais || somem.length) {
         const confirmou = await new Promise(resolve => {
           let respondeu = false;
           abrirModal({
             titulo: 'Restaurar cópia?',
-            desc: `Os ${atuais} lançamentos que estão no app agora serão trocados pelos ${data.lancamentos.length} da cópia "${file.name}". Isso não pode ser desfeito.`,
-            html: '',
+            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Isso não pode ser desfeito.`,
+            html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
             okTexto: 'Restaurar',
             onOk: () => { respondeu = true; resolve(true); },
             onCancel: () => { respondeu = true; resolve(false); }
@@ -4107,7 +4128,7 @@
       // Quem restaurou acabou de usar uma cópia: o aviso de "última cópia" não dispara logo em seguida
       // (a data fica no localStorage, que não vai junto na cópia).
       localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
-      toast(`Cópia restaurada (${state.lancamentos.length} lançamentos)`);
+      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`);
       irPara('painel');
     } catch {
       toast('Não foi possível ler o arquivo de cópia');

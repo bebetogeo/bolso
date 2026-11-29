@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.8.4';
+  const VERSAO = '2.9.0';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -1992,12 +1992,15 @@
       // Pix que o banco rejeitou e devolveu (o débito e a devolução aparecem no extrato): não foi gasto.
       const est = tx.estornoPor && state.lancamentos.find(x => x.id === tx.estornoPor);
       const rejeitado = est && /REJEITADO|NAO EFETUADO/.test(norm(est.desc)) && tx.abatido >= Math.abs(tx.valor) - 0.005;
-      if (tx.vaquinha) {
+      if (tx.vaquinha && tx.vaquinha.tipo === 'devolucao') {
+        const rv = resumoVaquinha(tx);
+        extraInfo += ` · devolvido (${rv.lista.map(p => p.nome).join(', ')}) · não conta`;
+      } else if (tx.vaquinha) {
         const rv = resumoVaquinha(tx);
         extraInfo += ` · vaquinha: recebeu ${moed(rv.total)} de ${rv.lista.length} · sua parte ${moed(valorLiquidoGasto(tx))}`;
       } else if (tx.vaquinhaDe) {
         const g = state.lancamentos.find(x => x.id === tx.vaquinhaDe);
-        extraInfo += g ? ` · da vaquinha de ${nomeCurtoLanc(g)}` : '';
+        extraInfo += !g ? '' : g.vaquinha && g.vaquinha.tipo === 'devolucao' ? ` · devolvido (${nomeCurtoLanc(g)}) · não conta` : ` · da vaquinha de ${nomeCurtoLanc(g)}`;
       } else if (rejeitado) extraInfo += ' · não efetuado, o banco devolveu';
       else if (tx.abatido > 0) extraInfo += ` · abatido ${moed(tx.abatido)}`;
       if (tx.usadoAbate > 0 && !tx.vaquinhaDe) extraInfo += ` · abateu ${moed(tx.usadoAbate)}`;
@@ -3112,12 +3115,12 @@
         ${tx && tx.vaquinha ? (() => {
           const rv = resumoVaquinha(tx);
           return `<div class="sub-box vq-painel">
-            <span class="sub-box-tit">Vaquinha</span>
+            <span class="sub-box-tit">${tx.vaquinha.tipo === 'devolucao' ? 'Devolução' : 'Vaquinha'}</span>
             <p class="vq-tot">Recebeu <b>${moed(rv.total)}</b> em ${rv.npix} Pix de ${rv.lista.length} ${rv.lista.length === 1 ? 'pessoa' : 'pessoas'} · sua parte <b>${moed(valorLiquidoGasto(tx))}</b></p>
             <div class="vq-barra"><i style="width:${Math.min(100, Math.round(rv.total / Math.abs(tx.valor) * 100))}%"></i></div>
             <p class="mut vq-dica">Quem mandou menos aparece primeiro.</p>
             <ul class="vq-quem">${rv.lista.map(p => `<li><span>${esc(p.nome)}</span><span class="num">${moed(p.v)}${p.n > 1 ? ` <small>(${p.n} Pix)</small>` : ''}</span></li>`).join('')}</ul>
-            <button type="button" class="btn sm" id="dlVqDesfazer">Desfazer vaquinha</button>
+            <button type="button" class="btn sm" id="dlVqDesfazer">${tx.vaquinha.tipo === 'devolucao' ? 'Desfazer devolução' : 'Desfazer vaquinha'}</button>
           </div>`;
         })() : ''}
         ${state.pessoas.length ? `
@@ -3425,7 +3428,7 @@
   function entradaLivre(e, recorrentes) {
     if (e.valor <= 0 || e.vaquinhaDe || e.usadoAbate > 0 || e.estornoDe) return false;
     if (e.pessoas && e.pessoas.length) return false;
-    if (['salario', 'pensao'].includes(e.catId) && e.catOrigem === 'usuario') return false;
+    if (['salario', 'pensao'].includes(e.catId)) return false; // pagamento de paciente, salário e pensão não são vaquinha
     if (ehMov(e) && e.catOrigem !== 'regra') return false;
     const t = norm(e.desc);
     // rendimento do banco e cashback não são de vaquinha (mas "Rendimentos > Divisão de gastos" pode ser)
@@ -3466,7 +3469,7 @@
     }
     // quem completa depois
     const atrasadas = [];
-    for (const g of state.lancamentos.filter(x => x.vaquinha)) {
+    for (const g of state.lancamentos.filter(x => x.vaquinha && x.vaquinha.tipo !== 'devolucao')) {
       const quem = new Set(state.lancamentos.filter(e => e.vaquinhaDe === g.id).map(chaveRemetente));
       const dg = diaNum(g);
       for (const e of livres) {
@@ -3480,8 +3483,73 @@
     return [...novas, ...atrasadas];
   }
 
+  /** "HORTENCIA N" e "HORTENCIA NUNE" são a mesma pessoa (o banco corta o nome de jeitos diferentes). */
+  const nomesBatem = (a, b) => {
+    const x = a.split(' '), y = b.split(' ');
+    return x.length >= 2 && y.length >= 2 && x[0] === y[0] && (x[1].startsWith(y[1]) || y[1].startsWith(x[1]));
+  };
+  /** Até 4 lançamentos que somam exatamente o valor (ou null). */
+  function somaExata(es, alvo) {
+    const n = Math.min(es.length, 10);
+    for (let m = 1; m < (1 << n); m++) {
+      let soma = 0, k = 0;
+      const c = [];
+      for (let i = 0; i < n; i++) if (m & (1 << i)) { soma += es[i].valor; c.push(es[i]); k++; }
+      if (k <= 4 && Math.abs(soma - alvo) < 0.005) return c;
+    }
+    return null;
+  }
+
+  /**
+   * Dinheiro que saiu e voltou, e não é dela: nem gasto, nem entrada.
+   * 1) Mesmo nome e mesmo valor, nos dois sentidos, em até 10 dias: paciente pagou na conta errada e ela
+   *    devolveu (entrou e saiu), ou ela mandou e a pessoa devolveu (saiu e entrou).
+   * 2) Valor com centavos devolvido exato pela mesma pessoa, em até 4 Pix, de 3 dias antes a 10 depois
+   *    (pagou R$ 1.923,19 pela irmã e a irmã mandou R$ 1.100 + R$ 823,19). Valor redondo fica de fora:
+   *    R$ 500 que sai e R$ 500 que entra é coincidência demais.
+   */
+  function sugestoesDevolucao() {
+    const nao = new Set(state.vaqNao || []);
+    const livre = tx => !ehMov(tx) && !tx.vaquinha && !tx.vaquinhaDe && !(tx.abatido > 0) && !(tx.usadoAbate > 0)
+      && !tx.estornoDe && !tx.estornoPor;
+    const nome = tx => nomeDaTransf(tx.desc);
+    const redondo = v => Math.abs(v - Math.round(v / 10) * 10) < 0.005;
+    const ents = state.lancamentos.filter(e => e.valor > 0 && livre(e) && !(e.pessoas && e.pessoas.length)
+      && !RE_ESTORNO.test(norm(e.desc)) && !pareceMesmaTitularidade(norm(e.desc)) && !/RENDIMENTO|JUROS|CASHBACK/.test(norm(e.desc)));
+    const usados = new Set();
+    const out = [];
+    const gastos = state.lancamentos.filter(g => g.valor <= -20 && livre(g) && !ehCartao(g.contaId) && !nao.has(`dev:${g.id}`))
+      .sort((a, b) => a.data.localeCompare(b.data));
+    for (const g of gastos) {
+      const v = round2(-g.valor);
+      const dg = diaNum(g);
+      const ng = nome(g);
+      const par = ents.find(e => !usados.has(e.id) && Math.abs(e.valor - v) < 0.005 && Math.abs(diaNum(e) - dg) <= 10 && nomesBatem(nome(e), ng));
+      if (par) {
+        usados.add(par.id);
+        out.push({ tipo: 'devolucao', g, es: [par], soma: v, mesmoNome: true, pessoas: 1 });
+        continue;
+      }
+      if (v < 50 || redondo(v)) continue;
+      const cand = ents.filter(e => !usados.has(e.id) && diaNum(e) >= dg - 3 && diaNum(e) <= dg + 10 && e.valor <= v + 0.005);
+      const grupos = [];
+      for (const e of cand) {
+        const gr = grupos.find(x => nomesBatem(nome(x[0]), nome(e)));
+        if (gr) gr.push(e); else grupos.push([e]);
+      }
+      for (const es of grupos) {
+        const comb = somaExata(es, v);
+        if (!comb) continue;
+        comb.forEach(e => usados.add(e.id));
+        out.push({ tipo: 'devolucao', g, es: comb, soma: v, mesmoNome: false, pessoas: 1 });
+        break;
+      }
+    }
+    return out;
+  }
+
   /** Abate as entradas no gasto (guarda como estavam, para desfazer). */
-  async function aplicarVaquinha(g, es) {
+  async function aplicarVaquinha(g, es, tipo = 'vaquinha') {
     let resta = round2(Math.abs(g.valor) - (Number(g.abatido) || 0));
     const mud = [g];
     let total = 0;
@@ -3499,7 +3567,7 @@
       mud.push(e);
     }
     g.abatido = round2((Number(g.abatido) || 0) + total);
-    g.vaquinha = { desde: g.vaquinha?.desde || new Date().toISOString().slice(0, 10) };
+    g.vaquinha = { desde: g.vaquinha?.desde || new Date().toISOString().slice(0, 10), tipo: g.vaquinha?.tipo || tipo };
     await dbPutLanc(mud);
     return { n: mud.length - 1, total };
   }
@@ -3522,7 +3590,7 @@
     await dbPutLanc(mud);
     treinarIA();
     render();
-    toast(g.vaquinha ? 'Desfeito' : 'Vaquinha desfeita');
+    toast(g.vaquinha ? 'Desfeito' : 'Desfeito: os lançamentos voltaram a contar');
   }
 
   /** Quem mandou e quanto, do menor para o maior (quem mandou menos aparece primeiro). */
@@ -3530,7 +3598,9 @@
     const es = state.lancamentos.filter(e => e.vaquinhaDe === g.id);
     const por = {};
     for (const e of es) {
-      const k = chaveRemetente(e);
+      // mesma pessoa mesmo com o nome cortado diferente ("HORTENCIA N" e "HORTENCIA NUNE")
+      const nn = nomeDaTransf(e.desc);
+      const k = Object.keys(por).find(x => x === chaveRemetente(e) || nomesBatem(norm(por[x].nome), nn)) || chaveRemetente(e);
       const p = por[k] = por[k] || { nome: limparPrefixos(e.desc).split(' · ')[0], v: 0, n: 0 };
       if (p.nome.length < limparPrefixos(e.desc).split(' · ')[0].length) p.nome = limparPrefixos(e.desc).split(' · ')[0];
       p.v = round2(p.v + (Number(e.vaqValor) || 0));
@@ -3544,13 +3614,22 @@
   function renderAvisoVaquinha() {
     const el = $('#vqAviso');
     if (!el) return;
-    const sug = sugestoesVaquinha();
+    const sug = [...sugestoesDevolucao(), ...sugestoesVaquinha()];
     el.hidden = !sug.length;
     if (!sug.length) return;
     const s = sug[0];
     const dd = `${s.g.data.slice(8, 10)}/${s.g.data.slice(5, 7)}`;
     const mais = sug.length > 1 ? `<small class="vq-mais">e mais ${sug.length - 1} ${sug.length === 2 ? 'sugestão' : 'sugestões'}</small>` : '';
-    el.innerHTML = s.tipo === 'nova' ? `
+    const bts = rot => `<div class="vq-bts"><button type="button" class="btn sm btn-pri" data-vq="sim">${rot}</button><button type="button" class="btn sm" data-vq="nao">Não é</button></div>${mais}`;
+    const quando = tx => `${tx.data.slice(8, 10)}/${tx.data.slice(5, 7)}`;
+    el.innerHTML = s.tipo === 'devolucao' ? (s.mesmoNome && s.es[0].data <= s.g.data ? `
+      <b>Pagamento devolvido?</b>
+      <p>${esc(nomeCurtoLanc(s.es[0]))} mandou ${moed(s.soma)} em ${quando(s.es[0])} e você devolveu o mesmo valor em ${dd}. Se foi pagamento na conta errada, os dois saem de Entrou e Saiu.</p>${bts('Sim, tirar os dois')}` : s.mesmoNome ? `
+      <b>Devolveram para você?</b>
+      <p>Você mandou ${moed(s.soma)} para ${esc(nomeCurtoLanc(s.g))} em ${dd} e recebeu o mesmo valor de volta em ${quando(s.es[0])}. Tirar os dois de Entrou e Saiu?</p>${bts('Sim, tirar os dois')}` : `
+      <b>Reembolso?</b>
+      <p>${esc(nomeCurtoLanc(s.es[0]))} devolveu exatamente ${moed(s.soma)} (${s.es.length} Pix) do que você pagou em ${esc(nomeCurtoLanc(s.g))} (${dd}). Abater? Os dois saem de Entrou e Saiu.</p>${bts('Sim, abater')}`)
+      : s.tipo === 'nova' ? `
       <b>Parece uma vaquinha</b>
       <p>Em ${dd} você pagou ${moed(Math.abs(s.g.valor))} para ${esc(nomeCurtoLanc(s.g))} e recebeu ${s.es.length} Pix de ${s.pessoas} ${s.pessoas === 1 ? 'pessoa' : 'pessoas'} (${moed(s.soma)}). Abater do que você pagou?</p>
       <div class="vq-bts"><button type="button" class="btn sm btn-pri" data-vq="sim">Sim, abater</button><button type="button" class="btn sm" data-vq="ver">Ver os Pix</button><button type="button" class="btn sm" data-vq="nao">Não é</button></div>${mais}` : `
@@ -3558,14 +3637,15 @@
       <p>${esc(nomeCurtoLanc(s.es[0]))} mandou ${moed(s.soma)} em ${s.es[0].data.slice(8, 10)}/${s.es[0].data.slice(5, 7)}. É da vaquinha de ${esc(nomeCurtoLanc(s.g))} (${dd})?</p>
       <div class="vq-bts"><button type="button" class="btn sm btn-pri" data-vq="sim">Sim</button><button type="button" class="btn sm" data-vq="nao">Não</button></div>${mais}`;
     const ok = async es => {
-      const r = await aplicarVaquinha(s.g, es);
+      const r = await aplicarVaquinha(s.g, es, s.tipo === 'devolucao' ? 'devolucao' : 'vaquinha');
       treinarIA();
       render();
-      toast(`Abatido ${moed(r.total)} de ${r.n} Pix em ${nomeCurtoLanc(s.g)}`, { texto: 'Desfazer', fn: () => desfazerVaquinha(s.g, es) });
+      toast(s.tipo === 'devolucao' ? `Fora de Entrou e Saiu: ${moed(r.total)}` : `Abatido ${moed(r.total)} de ${r.n} Pix em ${nomeCurtoLanc(s.g)}`,
+        { texto: 'Desfazer', fn: () => desfazerVaquinha(s.g, es) });
     };
     $('[data-vq="sim"]', el).onclick = () => ok(s.es);
     $('[data-vq="nao"]', el).onclick = async () => {
-      state.vaqNao = [...(state.vaqNao || []), s.tipo === 'nova' ? s.g.id : `${s.g.id}:${s.es[0].id}`];
+      state.vaqNao = [...(state.vaqNao || []), s.tipo === 'devolucao' ? `dev:${s.g.id}` : s.tipo === 'nova' ? s.g.id : `${s.g.id}:${s.es[0].id}`];
       await kvSet('vaquinhas-nao', state.vaqNao);
       renderAvisoVaquinha();
     };

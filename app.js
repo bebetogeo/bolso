@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.0';
+  const VERSAO = '2.9.1';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -1142,6 +1142,8 @@
      ======================================================================== */
   function irParaLancamentos({ cat = '', conta = '', sem = false, tipo = '' } = {}) {
     state.fTipo = tipo;
+    // monta as opções do filtro antes de escolher (sem isso, a primeira ida caía em "Todas as categorias")
+    popularFiltrosLancamentos();
     $('#fCat').value = cat;
     $('#fConta').value = conta;
     $('#fSem').checked = sem;
@@ -1750,6 +1752,10 @@
     const tot = itens.reduce((a, [, v]) => a + v, 0);
     const maior = itens[0][1];
     state.catsAbertas = state.catsAbertas || new Set();
+    // Sem subcategorias, ao abrir mostra os maiores lançamentos do mês daquela categoria
+    const gastosDoMes = lancamentosDoMes(state.mes).filter(tx => tx.valor < 0 && !ehMov(tx) && valorLiquidoGasto(tx) > 0);
+    const daCat = cid => gastosDoMes.filter(tx => (cid === '__sem' ? !getCat(tx.catId) : tx.catId === cid))
+      .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a));
     el.innerHTML = `
       <p class="cd-tt">Para onde foi</p>
       <p class="cd-lb num">${moed(tot)} em gastos em ${mesNome(state.mes).toLowerCase()}</p>
@@ -1772,18 +1778,26 @@
               : `${Math.round(usoLim * 100)}% de ${moed(lim, true)}`;
         return `
           <div class="ct ${aberto ? 'open' : ''}" data-cid="${esc(cid)}" data-subs="${subs.length}">
-            <div class="cth"><span><i class="bol" style="background:${corDe(cores, cid)}"></i><b>${esc(nome)}</b>${subs.length ? ` <span class="seta-c">${aberto ? '▾' : '▸'}</span>` : ''}</span><b class="num ${estado === 'estourou' ? 'ngc' : ''}">${estado === 'estourou' ? '<i class="alerta" aria-label="passou do limite"></i>' : ''}${moed(v)}</b></div>
+            <div class="cth"><span><i class="bol" style="background:${corDe(cores, cid)}"></i><b>${esc(nome)}</b> <span class="seta-c">${aberto ? '▾' : '▸'}</span></span><b class="num ${estado === 'estourou' ? 'ngc' : ''}">${estado === 'estourou' ? '<i class="alerta" aria-label="passou do limite"></i>' : ''}${moed(v)}</b></div>
             <div class="trk"><i style="width:${largura}%;background:${corBarra}"></i></div>
             <div class="ctm"><span>${Math.round((v / tot) * 100)}% dos gastos</span><span>${textoLim}</span></div>
-            ${subs.length ? `<div class="subs" style="border-color:${corDe(cores, cid)}">${subs.map(([n, sv]) => `<div><span>${esc(n)}</span><span class="num">${moed(sv)}</span></div>`).join('')}</div>` : ''}
+            ${aberto ? (() => {
+              const lista = daCat(cid);
+              const linhas = subs.length
+                ? subs.map(([n, sv]) => `<div><span>${esc(n)}</span><span class="num">${moed(sv)}</span></div>`)
+                : lista.slice(0, 5).map(tx => `<div><span>${tx.data.slice(8, 10)}/${tx.data.slice(5, 7)} · ${esc(limparPrefixos(tx.desc).split(' · ')[0])}</span><span class="num">${moed(valorLiquidoGasto(tx))}</span></div>`);
+              const n = lista.length;
+              return `<div class="subs" style="border-color:${corDe(cores, cid)}">${linhas.join('')}
+                <button type="button" class="lnk ct-ver" data-ver-cat="${esc(cid)}">Ver ${n === 1 ? 'o lançamento' : `os ${n} lançamentos`} ›</button></div>`;
+            })() : ''}
           </div>`;
       }).join('')}
       ${res.compCartao > 0 ? `<p class="cd-lb nota-cartao">Inclui ${moed(res.compCartao)} de compras no cartão, na data da compra.</p>` : ''}`;
     $$('.ct', el).forEach(ct => {
-      ct.onclick = () => {
+      ct.onclick = e => {
         const cid = ct.dataset.cid;
-        if (cid === '__sem') return irParaLancamentos({ sem: true });
-        if (ct.dataset.subs === '0') return irParaLancamentos({ cat: cid });
+        // o link "Ver lançamentos" leva para a lista; tocar no resto abre e fecha
+        if (e.target.closest('[data-ver-cat]')) return cid === '__sem' ? irParaLancamentos({ sem: true }) : irParaLancamentos({ cat: cid });
         if (state.catsAbertas.has(cid)) state.catsAbertas.delete(cid); else state.catsAbertas.add(cid);
         renderCategoriasCard(res, cores);
       };

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.7.2';
+  const VERSAO = '2.8.0';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -395,6 +395,7 @@
       kvGet('pessoas', [])
     ]);
     state.pessoas = pessoas || [];
+    state.vaqNao = await kvGet('vaquinhas-nao', []);
 
     state.contas = contas || [];
     state.categorias = (cats && cats.length) ? cats : JSON.parse(JSON.stringify(CATS_PADRAO));
@@ -409,6 +410,14 @@
     treinarIA();
 
     const mudados = new Set(conciliarTransferencias());
+    // Conserta o que uma regra classificou com categoria do sentido errado (entrada em categoria de gasto)
+    for (const tx of state.lancamentos) {
+      const c = tx.catOrigem === 'regra' && getCat(tx.catId);
+      if (c && !tipoCombina(c, tx.valor)) {
+        Object.assign(tx, { catId: '', subId: '', catOrigem: '' });
+        mudados.add(tx);
+      }
+    }
     for (const tx of state.lancamentos) {
       if (tx.catId) continue;
       const sug = classificarPorRegra(tx.descHash || tx.desc, tx.valor);
@@ -608,7 +617,8 @@
     const alvo = textoBusca(desc);
     for (const r of state.regras) {
       const c = getCat(r.catId);
-      if (c && r.texto && casaRegra(alvo, r.texto, false, true, desc)) {
+      // regra feita num gasto não classifica dinheiro que entrou (e vice-versa)
+      if (c && r.texto && tipoCombina(c, valor) && casaRegra(alvo, r.texto, false, true, desc)) {
         const pessoas = (r.pessoas || []).filter(getPessoa);
         return { catId: r.catId, subId: r.subId || '', origem: 'regra', pessoas, partes: partesDe(r, pessoas) };
       }
@@ -1827,6 +1837,7 @@
   }
 
   function renderLancamentos() {
+    renderAvisoVaquinha();
     $$('#fTipo button').forEach(b => b.classList.toggle('on', b.dataset.v === (state.fTipo || '')));
     // Filtro por pessoa: dá para marcar mais de uma (mostra o que é de qualquer uma delas)
     state.fPessoas = state.fPessoas.filter(getPessoa);
@@ -1916,9 +1927,15 @@
       // Pix que o banco rejeitou e devolveu (o débito e a devolução aparecem no extrato): não foi gasto.
       const est = tx.estornoPor && state.lancamentos.find(x => x.id === tx.estornoPor);
       const rejeitado = est && /REJEITADO|NAO EFETUADO/.test(norm(est.desc)) && tx.abatido >= Math.abs(tx.valor) - 0.005;
-      if (rejeitado) extraInfo += ' · não efetuado, o banco devolveu';
+      if (tx.vaquinha) {
+        const rv = resumoVaquinha(tx);
+        extraInfo += ` · vaquinha: recebeu ${moed(rv.total)} de ${rv.lista.length} · sua parte ${moed(valorLiquidoGasto(tx))}`;
+      } else if (tx.vaquinhaDe) {
+        const g = state.lancamentos.find(x => x.id === tx.vaquinhaDe);
+        extraInfo += g ? ` · da vaquinha de ${nomeCurtoLanc(g)}` : '';
+      } else if (rejeitado) extraInfo += ' · não efetuado, o banco devolveu';
       else if (tx.abatido > 0) extraInfo += ` · abatido ${moed(tx.abatido)}`;
-      if (tx.usadoAbate > 0) extraInfo += ` · abateu ${moed(tx.usadoAbate)}`;
+      if (tx.usadoAbate > 0 && !tx.vaquinhaDe) extraInfo += ` · abateu ${moed(tx.usadoAbate)}`;
       if (tx.rateioEsperado > (tx.abatido || 0)) extraInfo += ` · rateio pend. ${moed(tx.rateioEsperado - (tx.abatido || 0))}`;
 
       let chipsHtml = '';
@@ -3027,6 +3044,17 @@
             </select>
           </label>
         ` : ''}
+        ${tx && tx.vaquinha ? (() => {
+          const rv = resumoVaquinha(tx);
+          return `<div class="sub-box vq-painel">
+            <span class="sub-box-tit">Vaquinha</span>
+            <p class="vq-tot">Recebeu <b>${moed(rv.total)}</b> em ${rv.npix} Pix de ${rv.lista.length} ${rv.lista.length === 1 ? 'pessoa' : 'pessoas'} · sua parte <b>${moed(valorLiquidoGasto(tx))}</b></p>
+            <div class="vq-barra"><i style="width:${Math.min(100, Math.round(rv.total / Math.abs(tx.valor) * 100))}%"></i></div>
+            <p class="mut vq-dica">Quem mandou menos aparece primeiro.</p>
+            <ul class="vq-quem">${rv.lista.map(p => `<li><span>${esc(p.nome)}</span><span class="num">${moed(p.v)}${p.n > 1 ? ` <small>(${p.n} Pix)</small>` : ''}</span></li>`).join('')}</ul>
+            <button type="button" class="btn sm" id="dlVqDesfazer">Desfazer vaquinha</button>
+          </div>`;
+        })() : ''}
         ${state.pessoas.length ? `
           <div class="pes-campo"><span class="pes-lbl">Para quem</span>
             <div class="pes" id="dlPes">${state.pessoas.map(p => {
@@ -3086,6 +3114,8 @@
         const catIni = tx ? tx.catId : '';
         const subIni = tx ? (tx.subId || '') : '';
         // "Para quem": marca uma ou mais pessoas cadastradas
+        const btVq = $('#dlVqDesfazer');
+        if (btVq) btVq.onclick = () => { $('#dlg').close(); desfazerVaquinha(tx); };
         const pesSel = () => $$('#dlPes .pes-chip.on').map(b => b.dataset.pes);
         const chavePes = () => {
           const p = lerPartes();
@@ -3304,6 +3334,203 @@
     treinarIA();
     render();
     toast(mud.length > 1 ? `Desfeito · ${mud.length} lançamentos voltaram` : 'Desfeito');
+  }
+
+  /* ---------- Vaquinha: muitos Pix pequenos que pagam de volta um gasto dela ---------- */
+  // Ex.: ela pagou R$ 630 para a Arielle e 19 pessoas mandaram a parte delas. Esses Pix não são
+  // "Entrou": abatem o gasto, que fica só com a parte dela.
+  const diaNum = tx => Date.parse(`${tx.data}T12:00:00Z`) / 86400000;
+  /** Quem mandou: 1ª palavra + 2 letras da 2ª (o banco corta: "CAROLINA SC" e "CAROLINA SCHUC" são a mesma pessoa). */
+  function chaveRemetente(tx) {
+    const nome = norm(limparPrefixos(tx.desc).split(' · ')[0]).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(Boolean);
+    return nome.length ? `${nome[0]} ${(nome[1] || '').slice(0, 2)}`.trim() : '';
+  }
+  /** Quem manda dinheiro em vários meses (salário, pensão, alguém da família) não entra em vaquinha. */
+  function remetentesRecorrentes() {
+    const meses = {};
+    for (const e of state.lancamentos) {
+      if (e.valor <= 0) continue;
+      const k = chaveRemetente(e);
+      if (!k) continue;
+      (meses[k] = meses[k] || new Set()).add(e.data.slice(0, 7));
+    }
+    return new Set(Object.keys(meses).filter(k => meses[k].size >= 3));
+  }
+  /** Entrada que pode ser parte de vaquinha (de pessoa ou empresa), ainda não usada. */
+  function entradaLivre(e, recorrentes) {
+    if (e.valor <= 0 || e.vaquinhaDe || e.usadoAbate > 0 || e.estornoDe) return false;
+    if (e.pessoas && e.pessoas.length) return false;
+    if (['salario', 'pensao'].includes(e.catId) && e.catOrigem === 'usuario') return false;
+    if (ehMov(e) && e.catOrigem !== 'regra') return false;
+    const t = norm(e.desc);
+    // rendimento do banco e cashback não são de vaquinha (mas "Rendimentos > Divisão de gastos" pode ser)
+    if (/RENDIMENTO|REND PAGO|JUROS|DIVIDENDO|CASHBACK|COR JURS/.test(t)) return false;
+    if (RE_ESTORNO.test(t) || pareceMesmaTitularidade(t)) return false;
+    return !recorrentes.has(chaveRemetente(e));
+  }
+
+  /**
+   * Procura vaquinhas: gasto de R$ 100 ou mais e, de 3 dias antes a 7 depois, Pix recebidos de pelo
+   * menos 3 remetentes diferentes, cada um até 40% do gasto, somando de 30% a 120% dele.
+   * Também acha quem completa depois: Pix novo de quem já mandou para uma vaquinha, até 30 dias.
+   */
+  function sugestoesVaquinha() {
+    const nao = new Set(state.vaqNao || []);
+    const recorrentes = remetentesRecorrentes();
+    const livres = state.lancamentos.filter(e => entradaLivre(e, recorrentes));
+    const usadas = new Set();
+    const novas = [];
+    const gastos = state.lancamentos.filter(g => g.valor <= -100 && !ehMov(g) && !g.vaquinha && !nao.has(g.id)
+      && !ehCartao(g.contaId) && valorLiquidoGasto(g) >= 100);
+    const cands = [];
+    for (const g of gastos) {
+      const v = Math.abs(g.valor);
+      const dg = diaNum(g);
+      const es = livres.filter(e => diaNum(e) >= dg - 3 && diaNum(e) <= dg + 7 && e.valor <= v * 0.4);
+      const quem = new Set(es.map(chaveRemetente));
+      const soma = es.reduce((a, e) => a + e.valor, 0);
+      if (quem.size < 3 || soma < v * 0.3 || soma > v * 1.2) continue;
+      const mesmoDia = es.filter(e => e.data === g.data).length;
+      cands.push({ g, es, soma: round2(soma), pessoas: quem.size, nota: mesmoDia * 10 - Math.abs(soma - v) / v });
+    }
+    for (const c of cands.sort((a, b) => b.nota - a.nota)) {
+      const es = c.es.filter(e => !usadas.has(e.id));
+      if (es.length < 3) continue;
+      es.forEach(e => usadas.add(e.id));
+      novas.push({ tipo: 'nova', g: c.g, es, soma: round2(es.reduce((a, e) => a + e.valor, 0)), pessoas: new Set(es.map(chaveRemetente)).size });
+    }
+    // quem completa depois
+    const atrasadas = [];
+    for (const g of state.lancamentos.filter(x => x.vaquinha)) {
+      const quem = new Set(state.lancamentos.filter(e => e.vaquinhaDe === g.id).map(chaveRemetente));
+      const dg = diaNum(g);
+      for (const e of livres) {
+        if (usadas.has(e.id) || nao.has(`${g.id}:${e.id}`)) continue;
+        if (diaNum(e) < dg - 3 || diaNum(e) > dg + 30 || e.valor > Math.abs(g.valor) * 0.4) continue;
+        if (!quem.has(chaveRemetente(e))) continue;
+        usadas.add(e.id);
+        atrasadas.push({ tipo: 'atrasada', g, es: [e], soma: e.valor, pessoas: 1 });
+      }
+    }
+    return [...novas, ...atrasadas];
+  }
+
+  /** Abate as entradas no gasto (guarda como estavam, para desfazer). */
+  async function aplicarVaquinha(g, es) {
+    let resta = round2(Math.abs(g.valor) - (Number(g.abatido) || 0));
+    const mud = [g];
+    let total = 0;
+    for (const e of [...es].sort((a, b) => a.data.localeCompare(b.data))) {
+      const v = round2(Math.min(valorLiquidoEntrada(e), resta));
+      if (v <= 0) break;
+      e.vaqAntes = { catId: e.catId || '', subId: e.subId || '', catOrigem: e.catOrigem || '' };
+      e.vaqValor = v;
+      e.usadoAbate = round2((Number(e.usadoAbate) || 0) + v);
+      e.vaquinhaDe = g.id;
+      // Não é dinheiro que entrou: fica como "não conta", ligado ao gasto
+      Object.assign(e, { catId: 'transf', subId: '', catOrigem: 'usuario' });
+      resta = round2(resta - v);
+      total = round2(total + v);
+      mud.push(e);
+    }
+    g.abatido = round2((Number(g.abatido) || 0) + total);
+    g.vaquinha = { desde: g.vaquinha?.desde || new Date().toISOString().slice(0, 10) };
+    await dbPutLanc(mud);
+    return { n: mud.length - 1, total };
+  }
+
+  /** Desfaz só as entradas dadas (o Pix atrasado de um toque) ou, sem lista, a vaquinha inteira. */
+  async function desfazerVaquinha(g, so = null) {
+    const mud = [g];
+    let total = 0;
+    const ids = so ? new Set(so.map(e => e.id)) : null;
+    for (const e of state.lancamentos.filter(x => x.vaquinhaDe === g.id && (!ids || ids.has(x.id)))) {
+      const v = Number(e.vaqValor) || 0;
+      e.usadoAbate = round2(Math.max(0, (Number(e.usadoAbate) || 0) - v));
+      if (e.vaqAntes) Object.assign(e, e.vaqAntes);
+      delete e.vaqAntes; delete e.vaqValor; delete e.vaquinhaDe;
+      total = round2(total + v);
+      mud.push(e);
+    }
+    g.abatido = round2(Math.max(0, (Number(g.abatido) || 0) - total));
+    if (!state.lancamentos.some(x => x.vaquinhaDe === g.id)) delete g.vaquinha;
+    await dbPutLanc(mud);
+    treinarIA();
+    render();
+    toast(g.vaquinha ? 'Desfeito' : 'Vaquinha desfeita');
+  }
+
+  /** Quem mandou e quanto, do menor para o maior (quem mandou menos aparece primeiro). */
+  function resumoVaquinha(g) {
+    const es = state.lancamentos.filter(e => e.vaquinhaDe === g.id);
+    const por = {};
+    for (const e of es) {
+      const k = chaveRemetente(e);
+      const p = por[k] = por[k] || { nome: limparPrefixos(e.desc).split(' · ')[0], v: 0, n: 0 };
+      if (p.nome.length < limparPrefixos(e.desc).split(' · ')[0].length) p.nome = limparPrefixos(e.desc).split(' · ')[0];
+      p.v = round2(p.v + (Number(e.vaqValor) || 0));
+      p.n++;
+    }
+    const lista = Object.values(por).sort((a, b) => a.v - b.v);
+    return { lista, total: round2(lista.reduce((a, p) => a + p.v, 0)), npix: es.length };
+  }
+  const nomeCurtoLanc = tx => limparPrefixos(tx.desc).split(' · ')[0];
+
+  function renderAvisoVaquinha() {
+    const el = $('#vqAviso');
+    if (!el) return;
+    const sug = sugestoesVaquinha();
+    el.hidden = !sug.length;
+    if (!sug.length) return;
+    const s = sug[0];
+    const dd = `${s.g.data.slice(8, 10)}/${s.g.data.slice(5, 7)}`;
+    const mais = sug.length > 1 ? `<small class="vq-mais">e mais ${sug.length - 1} ${sug.length === 2 ? 'sugestão' : 'sugestões'}</small>` : '';
+    el.innerHTML = s.tipo === 'nova' ? `
+      <b>Parece uma vaquinha</b>
+      <p>Em ${dd} você pagou ${moed(Math.abs(s.g.valor))} para ${esc(nomeCurtoLanc(s.g))} e recebeu ${s.es.length} Pix de ${s.pessoas} ${s.pessoas === 1 ? 'pessoa' : 'pessoas'} (${moed(s.soma)}). Abater do que você pagou?</p>
+      <div class="vq-bts"><button type="button" class="btn sm btn-pri" data-vq="sim">Sim, abater</button><button type="button" class="btn sm" data-vq="ver">Ver os Pix</button><button type="button" class="btn sm" data-vq="nao">Não é</button></div>${mais}` : `
+      <b>Mais um da vaquinha?</b>
+      <p>${esc(nomeCurtoLanc(s.es[0]))} mandou ${moed(s.soma)} em ${s.es[0].data.slice(8, 10)}/${s.es[0].data.slice(5, 7)}. É da vaquinha de ${esc(nomeCurtoLanc(s.g))} (${dd})?</p>
+      <div class="vq-bts"><button type="button" class="btn sm btn-pri" data-vq="sim">Sim</button><button type="button" class="btn sm" data-vq="nao">Não</button></div>${mais}`;
+    const ok = async es => {
+      const r = await aplicarVaquinha(s.g, es);
+      treinarIA();
+      render();
+      toast(`Abatido ${moed(r.total)} de ${r.n} Pix em ${nomeCurtoLanc(s.g)}`, { texto: 'Desfazer', fn: () => desfazerVaquinha(s.g, es) });
+    };
+    $('[data-vq="sim"]', el).onclick = () => ok(s.es);
+    $('[data-vq="nao"]', el).onclick = async () => {
+      state.vaqNao = [...(state.vaqNao || []), s.tipo === 'nova' ? s.g.id : `${s.g.id}:${s.es[0].id}`];
+      await kvSet('vaquinhas-nao', state.vaqNao);
+      renderAvisoVaquinha();
+    };
+    const ver = $('[data-vq="ver"]', el);
+    if (ver) ver.onclick = () => {
+      abrirModal({
+        titulo: `Vaquinha de ${nomeCurtoLanc(s.g)}`,
+        desc: `Você pagou ${moed(Math.abs(s.g.valor))} em ${dd}. Desmarque o que não faz parte.`,
+        okTexto: 'Abater',
+        html: `<ul class="vq-lista">${[...s.es].sort((a, b) => a.data.localeCompare(b.data) || nomeCurtoLanc(a).localeCompare(nomeCurtoLanc(b))).map(e => `
+          <li><label class="chk"><input type="checkbox" data-vq-e="${esc(e.id)}" checked>
+            <span>${esc(nomeCurtoLanc(e))}<small>${e.data.slice(8, 10)}/${e.data.slice(5, 7)}</small></span><b class="num">${moed(e.valor)}</b></label></li>`).join('')}</ul>
+          <p class="mut" id="vqSoma"></p>`,
+        onOpen: () => {
+          const soma = () => {
+            const sel = $$('[data-vq-e]:checked');
+            const t = sel.reduce((a, i) => a + (state.lancamentos.find(x => x.id === i.dataset.vqE)?.valor || 0), 0);
+            $('#vqSoma').textContent = `${sel.length} Pix · ${moed(round2(t))} · sua parte fica ${moed(Math.max(0, round2(Math.abs(s.g.valor) - t)))}`;
+          };
+          $$('[data-vq-e]').forEach(i => { i.onchange = soma; });
+          soma();
+        },
+        onOk: async () => {
+          const ids = new Set($$('[data-vq-e]:checked').map(i => i.dataset.vqE));
+          const es = s.es.filter(e => ids.has(e.id));
+          if (!es.length) return false;
+          await ok(es);
+        }
+      });
+    };
   }
 
   function abrirModalRateioEntrada(txEntrada) {

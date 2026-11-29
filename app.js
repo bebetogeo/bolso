@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.1';
+  const VERSAO = '2.9.2';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -430,7 +430,8 @@
       }
     }
     for (const tx of state.lancamentos) {
-      if (tx.catId) continue;
+      // sem categoria por escolha dela (catOrigem 'usuario') fica assim: as regras não preenchem de novo
+      if (tx.catId || tx.catOrigem === 'usuario') continue;
       const sug = classificarPorRegra(tx.descHash || tx.desc, tx.valor);
       if (sug) {
         Object.assign(tx, { catId: sug.catId, subId: sug.subId, catOrigem: 'regra' });
@@ -3181,8 +3182,12 @@
           const t = dlTipo.value;
           dlRatWrap.hidden = t !== 'gasto';
           const list = state.categorias.filter(c => c.tipo === t);
-          dlCat.innerHTML = list.map(c => `<option value="${esc(c.id)}" ${tx && tx.catId === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+          // "Sem categoria" também é escolha: antes, abrir um lançamento sem categoria e salvar dava a ele a primeira da lista
+          dlCat.innerHTML = `<option value="">Sem categoria</option>` +
+            list.map(c => `<option value="${esc(c.id)}" ${tx && tx.catId === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
           if (tx && tx.catId && list.some(c => c.id === tx.catId)) dlCat.value = tx.catId;
+          else if (tx) dlCat.value = '';
+          else if (list.length) dlCat.value = list[0].id;
           syncSubs();
         };
 
@@ -3263,7 +3268,7 @@
           // ou ao marcar pessoa numa entrada (Pix do genitor: os próximos já vêm marcados).
           const sel = pesSel();
           const mudouPes = chavePes() !== pesIni;
-          $('#dlRegraBox').hidden = novo || ((dlCat.value === catIni && (dlSub.value || '') === subIni)
+          $('#dlRegraBox').hidden = novo || !dlCat.value || ((dlCat.value === catIni && (dlSub.value || '') === subIni)
             && !(mudouPes && sel.length));
           // Só a pessoa mudou: o tique principal já é "marcar a pessoa nos parecidos".
           const soPes = dlCat.value === catIni && (dlSub.value || '') === subIni;
@@ -3348,7 +3353,7 @@
           state.mes = data.slice(0, 7);
         } else {
           const contaAntigaId = tx.contaId;
-          if (tx.catId !== catId || tx.subId !== subId) tx.catOrigem = 'usuario';
+          if ((tx.catId || '') !== catId || (tx.subId || '') !== subId) tx.catOrigem = 'usuario';
           if (!importado) {
             tx.data = data;
             tx.valor = valorFinal;

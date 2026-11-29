@@ -140,7 +140,17 @@
     const nome = limparPrefixos(desc).split(' · ')[0];
     const ws = norm(nome).replace(/\*/g, ' ').split(' ')
       .filter(t => t && !/^\d+$/.test(t) && !STOP_REGRA.has(t));
-    return ws.length ? ws.slice(0, palavras).join(' ') : norm(desc).slice(0, 24);
+    if (!ws.length) return norm(desc).slice(0, 24);
+    // Letra solta ("C.C.S PEDRO" vira "C C S PEDRO") não conta como palavra: vai junto com a próxima.
+    // Antes a regra ficava "C C" e pegava qualquer lugar que tivesse um "C" seguido de "Compra com Cartão".
+    const out = [];
+    let reais = 0;
+    for (const t of ws) {
+      out.push(t);
+      if (t.length >= 2) reais++;
+      if (reais >= palavras) break;
+    }
+    return out.join(' ');
   }
 
   /**

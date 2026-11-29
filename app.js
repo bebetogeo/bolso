@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.8.3';
+  const VERSAO = '2.8.4';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -410,6 +410,17 @@
     treinarIA();
 
     const mudados = new Set(conciliarTransferencias());
+    // Pix para ela mesma: aprende o nome do titular pelas transferências entre as contas dela que o app
+    // já casou e passa para "não conta" os Pix para esse nome (inclusive para conta que não está no app).
+    if (aprenderTitular()) await kvSet('contas', state.contas);
+    for (const tx of state.lancamentos) {
+      // Pix que o banco devolveu (não efetuado) fica como está: já mostra "não efetuado" e conta zero
+      if (tx.catOrigem === 'usuario' || tx.catOrigem === 'antigo' || tx.catId === 'transf' || tx.estornoPor) continue;
+      if (tx.catId && tx.catId !== 'pix' && !(tx.valor > 0 && ['salario', 'rendimentos'].includes(tx.catId) && tx.catOrigem === 'regra')) continue;
+      if (!pareceMesmaTitularidade(norm(tx.desc))) continue;
+      Object.assign(tx, { catId: 'transf', subId: '', catOrigem: 'regra' });
+      mudados.add(tx);
+    }
     // Conserta o que uma regra classificou com categoria do sentido errado (entrada em categoria de gasto)
     for (const tx of state.lancamentos) {
       const c = tx.catOrigem === 'regra' && getCat(tx.catId);
@@ -569,11 +580,61 @@
     state.ia = BolsoIA.treinar(exemplos);
   }
 
+  /** Nome de quem recebeu ou mandou um Pix/TED, sem o "Pix recebido de" da frente (XP, Nubank). */
+  const nomeDaTransf = desc => norm(limparPrefixos(desc).split(' · ')[0])
+    .replace(/^(PIX|TED|DOC|TRANSF\w*)( (RECEBID[OA]|ENVIAD[OA]|EMITID[OA]|REALIZAD[OA]))?( (DE|PARA|P))? /, '')
+    .replace(/ (PIX|TED|DOC|TRANSF\w*)( .*)?$/, '')
+    .trim();
+  /** Mesmo nome, aceitando o corte do banco: "ANA LUIZA N" é o começo de "ANA LUIZA NUNES ABREU". */
+  const mesmoNomeCortado = (a, b) => {
+    if (!a || !b || a.split(' ').length < 2 || b.split(' ').length < 2) return false;
+    const [curto, longo] = a.length <= b.length ? [a, b] : [b, a];
+    return curto.length >= 8 && longo.startsWith(curto);
+  };
+
+  /**
+   * Nome do titular, aprendido sozinho quando ela não escreveu: o nome de pessoa que aparece nos Pix/TED
+   * entre as contas dela que o app já casou, saindo de uma e entrando em outra. Só esses pares contam,
+   * então não pega amigos nem família. Ela pode corrigir em Ajustes > Contas (aí o dela manda).
+   */
+  function aprenderTitular() {
+    const bancos = state.contas.filter(c => c.tipo !== 'cartao');
+    if (!bancos.length || bancos.some(c => c.titular && !c.titularAuto)) return false;
+    const lados = { saiu: [], entrou: [] };
+    for (const tx of state.lancamentos) {
+      if (tx.catId !== 'transf' || tx.catOrigem !== 'auto' || tx.estornoDe || tx.estornoPor) continue;
+      const t = norm(tx.desc);
+      if (!/(PIX|TED|TRANSF)/.test(t) || RE_ESTORNO.test(t)) continue;
+      const nome = nomeDaTransf(tx.desc);
+      if (nome.split(' ').length < 2 || RE_EMPRESA.test(` ${nome} `) || /\d/.test(nome) || RE_ESTORNO.test(nome)) continue;
+      lados[tx.valor < 0 ? 'saiu' : 'entrou'].push(nome);
+    }
+    // o nome tem de aparecer saindo de uma conta e entrando em outra; fica a forma mais longa
+    let melhor = '', n = 0;
+    for (const a of lados.saiu) {
+      const iguais = [...lados.saiu, ...lados.entrou].filter(b => mesmoNomeCortado(a, b));
+      if (!lados.entrou.some(b => mesmoNomeCortado(a, b))) continue;
+      const longo = iguais.reduce((x, y) => (y.length > x.length ? y : x), a);
+      if (iguais.length > n) { n = iguais.length; melhor = longo; }
+    }
+    const titulo = melhor ? melhor.toLowerCase().replace(/(^|\s)\S/g, l => l.toUpperCase()) : '';
+    let mudou = false;
+    for (const c of bancos) {
+      if ((c.titular || '') === titulo) continue;
+      if (titulo) { c.titular = titulo; c.titularAuto = true; } else { delete c.titular; delete c.titularAuto; }
+      mudou = true;
+    }
+    return mudou;
+  }
+
   function pareceMesmaTitularidade(descNorm) {
     if (!/(PIX|TED|DOC|TRANSF|ENVIO|RECEB)/.test(descNorm)) return false;
+    const nomeDesc = nomeDaTransf(descNorm);
     for (const c of state.contas) {
       if (!c.titular) continue;
-      const partes = norm(c.titular).split(' ').filter(p => p.length >= 4);
+      const tit = norm(c.titular);
+      if (mesmoNomeCortado(nomeDesc, tit)) return true;
+      const partes = tit.split(' ').filter(p => p.length >= 4);
       if (partes.length >= 2 && partes.slice(0, 2).every(p => descNorm.includes(p))) return true;
     }
     return false;
@@ -875,9 +936,10 @@
   }
 
   const RE_TRANSF = /PIX|TED|DOC|TEV|TRANSF|FATURA|PAGAMENTO|RESGATE|APLIC/;
-  const RE_ESTORNO = /ESTORN|DEVOLU|DEVOLVID|\bDEV PIX\b|REEMBOLS|CANCELAMENTO|CHARGEBACK|REJEITAD|NAO EFETUAD/;
+  const RE_ESTORNO = /ESTORN|DEVOLU|DEVOLVID|\bDEV PIX\b|REEMBOLS|CANCELAMENTO|CHARGEBACK|REJEITAD|NAO EFETUAD|INFORMADO ESTA INVALID|CHAVE INVALID|DADOS INVALID/;
   const PALAVRAS_ESTORNO = new Set(('ESTORNO ESTORNADO DEVOLUCAO DEVOLVIDO DEVOLVIDA REEMBOLSO CANCELAMENTO CHARGEBACK ' +
-    'REJEITADO NAO EFETUADO ERRO ENVIO DEV PELO PELA VIA NUPAY ENVIADA RECEBIDA RECEBIDO').split(' '));
+    'REJEITADO NAO EFETUADO ERRO ENVIO DEV PELO PELA VIA NUPAY ENVIADA RECEBIDA RECEBIDO ' +
+    'CPF CNPJ INFORMADO ESTA INVALIDO INVALIDA CHAVE DADOS').split(' '));
   const nomeDoLancamento = tx => {
     const d = semBancoDestino(tx.descHash || tx.desc);
     const parte = d.includes(' · ') ? d.split(' · ')[0] : d;

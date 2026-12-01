@@ -18,7 +18,7 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 
 ## Totais
 
-5. **O que conta como gasto ou entrada é decidido num lugar só:** `contaNoTotal(tx)` e `valorNoTotal(tx)` em `app.js`.
+5. **O que conta como gasto ou entrada é decidido num lugar só:** `ehGasto(tx)`, `ehEntrada(tx)` e `valorNoTotal(tx)` em `app.js`.
    — Antes, o teste "é movimentação, não conta" estava espalhado em dezenas de pontos e as telas podiam discordar.
    — `testes/rodar.html` confere os casos.
 6. **Transferência, fatura, aplicação e resgate não contam** (categoria do tipo `mov`). **Estorno abate o gasto de origem**, sem virar entrada.

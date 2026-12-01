@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.11.1';
+  const VERSAO = '2.12.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -511,13 +511,49 @@
   // Categoria de gasto não serve para dinheiro que entrou, e vice-versa.
   const tipoCombina = (cat, valor) => cat.tipo === 'mov' || (valor < 0 ? cat.tipo === 'gasto' : cat.tipo === 'receita');
 
+  /*
+   * Faixa de valor e nome da regra (opcionais, DECISOES.md item 25). Ex.: "PIX JOSEFINA" de R$ 1.000 a
+   * R$ 2.000 é Moradia > Aluguel e aparece como "Aluguel"; o mesmo Pix de R$ 50 segue outra regra.
+   */
+  const temFaixa = r => r.min != null || r.max != null;
+  const casaFaixa = (r, valor) => {
+    const v = Math.abs(Number(valor) || 0);
+    return (r.min == null || v >= r.min - 0.004) && (r.max == null || v <= r.max + 0.004);
+  };
+  /** Regras dela na ordem em que são testadas: as com faixa de valor primeiro (são mais específicas). */
+  const regrasEmOrdem = () => [...state.regras.filter(temFaixa), ...state.regras.filter(r => !temFaixa(r))];
+  /** Mesmo texto com faixas diferentes são regras diferentes. */
+  const chaveRegra = r => `${norm(r.texto)}|${r.min ?? ''}|${r.max ?? ''}`;
+  function regraPega(r, tx) {
+    const c = getCat(r.catId);
+    return Boolean(c && r.texto && tipoCombina(c, tx.valor) && casaFaixa(r, tx.valor)
+      && casaRegra(textoBusca(tx.desc), r.texto, false, true, tx.descHash || tx.desc));
+  }
+  /** Nome na lista: o "Mostrar como" da regra que pega o lançamento; sem isso, a descrição do banco. */
+  function nomeExibido(tx) {
+    if (!state.regras.some(r => r.nome)) return tx.desc;
+    for (const r of regrasEmOrdem()) if (r.nome && regraPega(r, tx)) return r.nome;
+    return tx.desc;
+  }
+  const faixaTxt = r => !temFaixa(r) ? ''
+    : r.min != null && r.max != null ? `de ${moed(r.min)} a ${moed(r.max)}`
+    : r.min != null ? `a partir de ${moed(r.min)}` : `até ${moed(r.max)}`;
+  /** Lê a faixa e o nome de campos de texto; campo vazio = sem limite. */
+  function lerExtrasRegra(idMin, idMax, idNome) {
+    const n = id => { const v = Math.abs(parseValor($(id).value)); return Number.isFinite(v) && $(id).value.trim() ? round2(v) : null; };
+    let min = n(idMin), max = n(idMax);
+    if (min != null && max != null && min > max) [min, max] = [max, min];
+    const nome = $(idNome).value.trim().replace(/\s+/g, ' ');
+    return { ...(min != null ? { min } : {}), ...(max != null ? { max } : {}), ...(nome ? { nome } : {}) };
+  }
+
   /** Regras dela, Pix para a própria titular e regras embutidas. Não chuta: devolve null se nada casar. */
   function classificarPorRegra(desc, valor, comGenericas = true) {
     const alvo = textoBusca(desc);
-    for (const r of state.regras) {
+    for (const r of regrasEmOrdem()) {
       const c = getCat(r.catId);
       // regra feita num gasto não classifica dinheiro que entrou (e vice-versa)
-      if (c && r.texto && tipoCombina(c, valor) && casaRegra(alvo, r.texto, false, true, desc)) {
+      if (c && r.texto && tipoCombina(c, valor) && casaFaixa(r, valor) && casaRegra(alvo, r.texto, false, true, desc)) {
         const pessoas = (r.pessoas || []).filter(getPessoa);
         return { catId: r.catId, subId: r.subId || '', origem: 'regra', pessoas, partes: partesDe(r, pessoas) };
       }
@@ -612,6 +648,14 @@
     return state.lancamentos.filter(tx => (tx.data || '').startsWith(ym));
   }
 
+  /*
+   * Mês de competência (DECISOES.md, item 26): a conta de luz de novembro paga em 05/12 pode contar em
+   * novembro. Vale para "para onde foi", orçamento, maiores gastos, pessoas e ritmo. O que passou no banco
+   * (Entrou, Saiu, saldo) continua na data do extrato.
+   */
+  const mesDe = tx => tx.competencia || (tx.data || '').slice(0, 7);
+  const gastosDoMesRef = ym => state.lancamentos.filter(tx => mesDe(tx) === ym);
+
   const ehCartao = contaId => getConta(contaId)?.tipo === 'cartao';
   const ehMov = tx => getCat(tx.catId)?.tipo === 'mov';
   /*
@@ -636,7 +680,10 @@
    * - porCat / gastos: para onde foi o dinheiro, com as compras do cartão na data da compra.
    */
   function resumoMes(ym, diaMax = 31) {
-    const lista = lancamentosDoMes(ym).filter(tx => Number(tx.data.slice(8, 10)) <= diaMax);
+    // No banco pela data; nas categorias pelo mês de competência. A compra de outro mês que conta neste
+    // entra inteira (o diaMax, usado no ritmo do mês, vale só para as datas deste mês).
+    const doDia = tx => Number(tx.data.slice(8, 10)) <= diaMax;
+    const lista = state.lancamentos.filter(tx => ((tx.data || '').startsWith(ym) && doDia(tx)) || (tx.competencia === ym));
     const r = {
       lista, entrou: 0, saiu: 0, qtdEntrou: 0, qtdSaiu: 0, rendimentos: 0, fatura: 0, movLiq: 0,
       compCartao: 0, gastos: 0, semCat: 0, porCat: {}, porSub: {}
@@ -646,15 +693,21 @@
       const cat = getCat(tx.catId);
       const mov = ehMov(tx);
       const cartao = ehCartao(tx.contaId);
+      const noBanco = tx.data.startsWith(ym);
+      const naCategoria = mesDe(tx) === ym;
 
-      if (!cartao) {
+      if (!noBanco) {
+        // só conta nas categorias (competência neste mês, data em outro)
+      } else if (!cartao) {
         const v = cent(tx.valor);
         if (tx.estornoDe) {
           r.saiu -= v;
         } else if (mov && !ehPagamentoFatura(tx)) {
           r.movLiq += v;
         } else if (tx.valor > 0) {
-          r.entrou += v;
+          // A parte de uma entrada que abateu um gasto (rateio, vaquinha com sobra) não é dinheiro novo:
+          // em Entrou fica só o que sobrou dela (DECISOES.md, item 27).
+          r.entrou += cent(valorLiquidoEntrada(tx));
           // Rendimento automático diário (centavos) não é "uma entrada" para quem lê o painel.
           if (tx.catId === 'rendimentos' && /RENDIMENTO|REND PAGO/.test(norm(tx.desc))) r.rendimentos += v;
           else r.qtdEntrou++;
@@ -667,7 +720,7 @@
         r.compCartao -= cent(tx.valor);
       }
 
-      if (ehGasto(tx)) {
+      if (ehGasto(tx) && naCategoria) {
         const liq = cent(valorLiquidoGasto(tx));
         const cid = cat ? cat.id : '__sem';
         if (!cat) r.semCat++;
@@ -1054,6 +1107,67 @@
     renderCategoriasCard(res, cores);
     renderOrcamentoCard(res, state.mes === mesAtualStr());
     renderMaioresCard();
+    renderAnoCard();
+  }
+
+  /**
+   * O ano mês a mês: Entrou, Saiu e Sobrou de cada mês com lançamentos, o total, e onde mais gastou no ano
+   * com a média por mês. Bom para comparar meses e para o imposto de renda. Tocar num mês abre o mês.
+   */
+  function resumoAno(ano) {
+    const tem = new Set(state.lancamentos.map(mesDe).concat(state.lancamentos.map(tx => (tx.data || '').slice(0, 7))));
+    const meses = Array.from({ length: 12 }, (_, i) => `${ano}-${String(i + 1).padStart(2, '0')}`).filter(m => tem.has(m));
+    const linhas = meses.map(m => ({ m, ...resumoMes(m) }));
+    const porCat = {};
+    for (const l of linhas) for (const [cid, v] of Object.entries(l.porCat)) porCat[cid] = (porCat[cid] || 0) + cent(v);
+    const cats = Object.entries(porCat).map(([cid, c]) => [cid, c / 100]).sort((a, b) => b[1] - a[1]);
+    return {
+      linhas,
+      entrou: somaR(linhas, l => l.entrou),
+      saiu: somaR(linhas, l => l.saiu),
+      gastos: somaR(linhas, l => l.gastos),
+      sobra: somaR(linhas, l => l.sobra),
+      cats
+    };
+  }
+
+  function renderAnoCard() {
+    const el = $('#cardAno');
+    if (!el) return;
+    const ano = state.mes.slice(0, 4);
+    const r = resumoAno(ano);
+    el.hidden = r.linhas.length < 2; // com um mês só, o painel do mês já diz tudo
+    if (el.hidden) return;
+    const n = r.linhas.length;
+    const sinal = v => `${v < 0 ? '−' : ''}${moed(Math.abs(v), true)}`;
+    el.innerHTML = `
+      <div class="cd-top"><p class="cd-tt">${ano} mês a mês</p></div>
+      <table class="ano-tab">
+        <thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Sobrou</th></tr></thead>
+        <tbody>${r.linhas.map(l => `
+          <tr data-ano-mes="${l.m}" class="${l.m === state.mes ? 'on' : ''}">
+            <td>${esc(labelMesCurto(l.m))}</td>
+            <td class="num">${moed(l.entrou, true)}</td>
+            <td class="num">${moed(l.saiu, true)}</td>
+            <td class="num ${l.sobra < 0 ? 'neg' : 'pos'}">${sinal(l.sobra)}</td>
+          </tr>`).join('')}
+        </tbody>
+        <tfoot><tr><td>Total</td><td class="num">${moed(r.entrou, true)}</td><td class="num">${moed(r.saiu, true)}</td>
+          <td class="num ${r.sobra < 0 ? 'neg' : 'pos'}">${sinal(r.sobra)}</td></tr></tfoot>
+      </table>
+      ${r.cats.length ? `
+      <p class="ano-sub">Onde mais gastou em ${ano} <small>(média de ${n} meses)</small></p>
+      <ol class="mg-lista">${r.cats.slice(0, 6).map(([cid, v]) => `
+        <li data-ano-cat="${esc(cid)}"><span class="mg-d"><span class="mg-n">${esc(cid === '__sem' ? 'Sem categoria' : labelCat(cid))}</span>
+          <small>${moed(v / n)} por mês · ${Math.round((v / (r.gastos || 1)) * 100)}% dos gastos</small></span>
+          <span class="num">${moed(v)}</span></li>`).join('')}
+      </ol>` : ''}`;
+    $$('[data-ano-mes]', el).forEach(tr => {
+      tr.onclick = () => { state.mes = tr.dataset.anoMes; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    });
+    $$('[data-ano-cat]', el).forEach(li => {
+      li.onclick = () => { if (li.dataset.anoCat !== '__sem') irParaLancamentos({ cat: li.dataset.anoCat }); };
+    });
   }
 
   /* ---------- Saldo das contas: o box do topo, as tabelas mês a mês e o gráfico usam as mesmas contas ---------- */
@@ -1244,7 +1358,7 @@
           const falta = round2(Number(tx.rateioEsperado) - (Number(tx.abatido) || 0));
           return `
             <li data-id="${esc(tx.id)}" style="cursor:pointer">
-              <span class="fn">${esc(tx.desc)}<small>${tx.data.slice(8, 10)}/${tx.data.slice(5, 7)} · ${esc(labelCat(tx.catId, tx.subId))}</small></span>
+              <span class="fn">${esc(nomeExibido(tx))}<small>${tx.data.slice(8, 10)}/${tx.data.slice(5, 7)} · ${esc(labelCat(tx.catId, tx.subId))}</small></span>
               <span class="fv num pos">+ ${moed(falta)}</span>
             </li>
           `;
@@ -1577,7 +1691,7 @@
 
   function renderPessoasCard() {
     const el = $('#cardPessoas');
-    const doMes = lancamentosDoMes(state.mes).filter(tx => !ehMov(tx) && (tx.pessoas || []).length);
+    const doMes = gastosDoMesRef(state.mes).filter(tx => !ehMov(tx) && (tx.pessoas || []).length);
     const blocos = state.pessoas.map(p => {
       const dela = doMes.filter(tx => tx.pessoas.includes(p.id));
       if (!dela.length) return '';
@@ -1613,7 +1727,7 @@
   /* ---------- Maiores gastos do mês: lista no fim da tela, do maior para o menor ---------- */
   function renderMaioresCard() {
     const el = $('#cardMaiores');
-    const gastos = lancamentosDoMes(state.mes)
+    const gastos = gastosDoMesRef(state.mes)
       .filter(tx => ehGasto(tx) && valorLiquidoGasto(tx) > 0)
       .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a))
       .slice(0, 10);
@@ -1624,7 +1738,7 @@
       <ol class="mg-lista">
         ${gastos.map(tx => {
           const dia = `${tx.data.slice(8, 10)}/${tx.data.slice(5, 7)}`;
-          const nome = tx.desc.split(' · ')[0];
+          const nome = nomeExibido(tx).split(' · ')[0];
           return `<li data-mg="${esc(tx.id)}">
             <span class="mg-d"><span class="mg-n">${esc(nome)}</span>
               <small>${dia} · ${esc(tx.catId ? labelCat(tx.catId, tx.subId) : 'Sem categoria')}${(tx.pessoas || []).length ? ` · ${esc(rotulosPessoas(tx))}` : ''}</small></span>
@@ -1652,7 +1766,7 @@
     const maior = itens[0][1];
     state.catsAbertas = state.catsAbertas || new Set();
     // Sem subcategorias, ao abrir mostra os maiores lançamentos do mês daquela categoria
-    const gastosDoMes = lancamentosDoMes(state.mes).filter(tx => ehGasto(tx) && valorLiquidoGasto(tx) > 0);
+    const gastosDoMes = gastosDoMesRef(state.mes).filter(tx => ehGasto(tx) && valorLiquidoGasto(tx) > 0);
     const daCat = cid => gastosDoMes.filter(tx => (cid === '__sem' ? !getCat(tx.catId) : tx.catId === cid))
       .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a));
     el.innerHTML = `
@@ -1718,8 +1832,8 @@
     const diasDe = m => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
     const nDias = diasDe(ym);
     const hoje = atual ? Math.min(new Date().getDate(), nDias) : nDias;
-    const gastosDe = m => lancamentosDoMes(m).filter(ehGasto)
-      .map(tx => ({ dia: Number(tx.data.slice(8, 10)), v: valorLiquidoGasto(tx), cat: tx.catId || '' }));
+    const gastosDe = m => gastosDoMesRef(m).filter(ehGasto)
+      .map(tx => ({ dia: tx.data.startsWith(m) ? Number(tx.data.slice(8, 10)) : 1, v: valorLiquidoGasto(tx), cat: tx.catId || '' }));
     const acum = (gs, dia) => gs.reduce((a, g) => a + (g.dia <= dia ? g.v : 0), 0);
     const doMes = gastosDe(ym);
     const ant = [1, 2, 3].map(k => addMes(ym, -k)).map(m => ({ m, gs: gastosDe(m) })).filter(x => x.gs.length >= 5);
@@ -1841,7 +1955,7 @@
     const fConta = $('#fConta').value;
     const fSem = $('#fSem').checked;
 
-    const filtrados = lancamentosDoMes(state.mes)
+    const filtrados = state.lancamentos.filter(tx => (tx.data || '').startsWith(state.mes) || tx.competencia === state.mes)
       .filter(tx => {
         if (fSem && tx.catId) return false;
         // Entradas e Saídas mostram só o que conta: transferências entre as próprias contas,
@@ -1860,7 +1974,7 @@
           }
         }
         if (busca) {
-          const bateTexto = norm(tx.desc).includes(busca) || norm(labelCat(tx.catId, tx.subId)).includes(busca)
+          const bateTexto = norm(tx.desc).includes(busca) || norm(nomeExibido(tx)).includes(busca) || norm(labelCat(tx.catId, tx.subId)).includes(busca)
             || norm(nomesPessoas(tx.pessoas)).includes(busca);
           const bateValor = Number.isFinite(buscaNum) && Math.abs(Math.abs(tx.valor) - Math.abs(buscaNum)) < 0.05;
           if (!bateTexto && !bateValor) return false;
@@ -1869,8 +1983,9 @@
       })
       .sort((a, b) => (b.data || '').localeCompare(a.data || '') || String(b.id).localeCompare(String(a.id)));
 
-    const totEnt = somaR(filtrados.filter(ehEntrada), valorNoTotal);
-    const totSai = somaR(filtrados.filter(ehGasto), valorNoTotal);
+    const contaAqui = tx => mesDe(tx) === state.mes;
+    const totEnt = somaR(filtrados.filter(tx => ehEntrada(tx) && contaAqui(tx)), valorNoTotal);
+    const totSai = somaR(filtrados.filter(tx => ehGasto(tx) && contaAqui(tx)), valorNoTotal);
     $('#lancResumo').innerHTML = `<span>${filtrados.length} ${filtrados.length === 1 ? 'lançamento' : 'lançamentos'}</span>
       <span class="pl pl-e num">+${moed(totEnt, true)}</span><span class="pl pl-s num">−${moed(totSai, true)}</span>`;
 
@@ -1898,6 +2013,9 @@
       const ehFuturo = tx.data > hoje;
 
       let extraInfo = '';
+      if (tx.competencia && tx.competencia !== tx.data.slice(0, 7)) {
+        extraInfo += tx.competencia === state.mes ? ` · pago em ${labelMesCurto(tx.data.slice(0, 7))}` : ` · conta em ${labelMesCurto(tx.competencia)}`;
+      }
       // Pix que o banco rejeitou e devolveu (o débito e a devolução aparecem no extrato): não foi gasto.
       const est = tx.estornoPor && state.lancamentos.find(x => x.id === tx.estornoPor);
       const rejeitado = est && /REJEITADO|NAO EFETUADO/.test(norm(est.desc)) && tx.abatido >= Math.abs(tx.valor) - 0.005;
@@ -1935,7 +2053,7 @@
       return `
         <li data-id="${esc(tx.id)}" class="${ehFuturo ? 'proj' : ''}">
           <div class="dia"><b>${dia}</b><span>${esc(mesC)}</span></div>
-          <div class="desc">${esc(tx.desc)}</div>
+          <div class="desc"${nomeExibido(tx) !== tx.desc ? ` title="${esc(tx.desc)}"` : ''}>${esc(nomeExibido(tx))}</div>
           <div class="valor ${tx.valor > 0 ? 'pos' : ''}">${tx.valor > 0 ? '+ ' : ''}${moed(tx.valor)}</div>
           <div class="meta">
             <div class="meta-esq">
@@ -2102,9 +2220,16 @@
     const itens = [];
     // Nubank: coluna "Identificador" (um código único por lançamento) e descrição longa com CPF e banco.
     const iId = parsed.headers.findIndex(h => /^IDENTIFICADOR$/.test(norm(h)));
+    // BB e outros: "Detalhes" traz o nome de quem recebeu o Pix; "Tipo Lançamento" diz Entrada ou Saída.
+    const hN = parsed.headers.map(norm);
+    const iDet = hN.findIndex((h, i) => i !== iDesc && /^(DETALHES?|COMPLEMENTO|INFORMACOES ADICIONAIS)$/.test(h));
+    const iTipo = hN.findIndex((h, i) => i !== iDesc && i !== iVal && /^(TIPO( (DE )?LANCAMENTO)?|NATUREZA|D C|C D)$/.test(h));
     for (const r of parsed.rows) {
       const dt = parseData(r[iData]);
-      const bruta = String(r[iDesc] || '').replace(/\s+/g, ' ').trim();
+      const det = iDet >= 0 ? String(r[iDet] || '').replace(/\s+/g, ' ').trim() : '';
+      const bruta = [String(r[iDesc] || ''), det].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim();
+      // Linhas de saldo do extrato não são lançamentos
+      if (/^(SALDO( ANTERIOR| DO DIA| FINAL| ATUAL| BLOQUEADO| DISPONIVEL)?|S A L D O|TOTAL)\b/.test(norm(r[iDesc]))) continue;
       const desc = iId >= 0 ? BolsoPDF.limparNubank(bruta) : bruta;
       if (!dt || !desc) continue;
 
@@ -2116,7 +2241,10 @@
         else if (Number.isFinite(vCred) && vCred !== 0) val = Math.abs(vCred);
       } else {
         val = parseValor(r[iVal]);
-        if (Number.isFinite(val) && inv) val = -val;
+        const tipo = iTipo >= 0 ? norm(r[iTipo]) : '';
+        if (Number.isFinite(val) && /^(SAIDA|DEBITO|D)$/.test(tipo)) val = -Math.abs(val);
+        else if (Number.isFinite(val) && /^(ENTRADA|CREDITO|C)$/.test(tipo)) val = Math.abs(val);
+        else if (Number.isFinite(val) && inv) val = -val;
       }
 
       if (!Number.isFinite(val) || val === 0) continue;
@@ -2690,11 +2818,15 @@
         <li>
           <div>
             <b>${esc(r.texto)}</b>
-            <small>→ ${esc(labelCat(r.catId, r.subId))}${(r.pessoas || []).filter(getPessoa).length ? ` · ${esc(rotulosPessoas(r))}` : ''}</small>
+            <small>→ ${esc(labelCat(r.catId, r.subId))}${(r.pessoas || []).filter(getPessoa).length ? ` · ${esc(rotulosPessoas(r))}` : ''}${temFaixa(r) ? ` · ${esc(faixaTxt(r))}` : ''}${r.nome ? ` · aparece como “${esc(r.nome)}”` : ''}</small>
           </div>
+          <button type="button" class="x" data-edit-regra="${idx}" title="Editar regra" aria-label="Editar regra">✎</button>
           <button type="button" class="x" data-del-regra="${idx}" title="Remover regra">×</button>
         </li>
       `).join('');
+      $$('button[data-edit-regra]', ulRegras).forEach(btn => {
+        btn.onclick = () => abrirModalRegra(state.regras[Number(btn.dataset.editRegra)]);
+      });
       $$('button[data-del-regra]', ulRegras).forEach(btn => {
         btn.onclick = () => {
           const r = state.regras[Number(btn.dataset.delRegra)];
@@ -2845,23 +2977,79 @@
   }
 
   /** Lançamentos já no app que a regra pegaria (mesmo sentido; nunca os que ela classificou à mão). */
-  function parecidosComRegra(texto, tx) {
+  /** Editar uma regra em Ajustes: texto, faixa de valor, nome e categoria. Reaplica nos que não são escolha dela. */
+  function abrirModalRegra(r) {
+    if (!r) return;
+    const tipoDe = getCat(r.catId)?.tipo;
+    const opts = state.categorias.filter(c => !tipoDe || c.tipo === tipoDe).flatMap(c => [
+      `<option value="${esc(c.id)}|"${c.id === r.catId && !r.subId ? ' selected' : ''}>${esc(c.nome)}</option>`,
+      ...(c.subs || []).map(s => `<option value="${esc(c.id)}|${esc(s.id)}"${c.id === r.catId && s.id === r.subId ? ' selected' : ''}>${esc(c.nome)} › ${esc(s.nome)}</option>`)
+    ]).join('');
+    abrirModal({
+      titulo: 'Editar regra',
+      desc: 'Vale para os lançamentos que já estão no app (menos os que você classificou à mão) e para os próximos.',
+      html: `
+        <label>Descrição com o texto<input id="erTexto" maxlength="60" value="${esc(r.texto)}"></label>
+        <label>Categoria<select id="erCat">${opts}</select></label>
+        <div class="regra-faixa">
+          <label>Só se o valor for de<input id="erMin" inputmode="decimal" autocomplete="off" placeholder="sem mínimo" value="${r.min != null ? campoValor(r.min) : ''}"></label>
+          <label>até<input id="erMax" inputmode="decimal" autocomplete="off" placeholder="sem máximo" value="${r.max != null ? campoValor(r.max) : ''}"></label>
+        </div>
+        <label>Mostrar na lista como<input id="erNome" maxlength="40" autocomplete="off" placeholder="como vem do banco" value="${esc(r.nome || '')}"></label>
+        <p class="mut" id="erN" style="margin:0"></p>`,
+      onOpen: () => {
+        const conta = () => {
+          const ex = lerExtrasRegra('#erMin', '#erMax', '#erNome');
+          const sinal = getCat($('#erCat').value.split('|')[0])?.tipo === 'receita' ? 1 : -1;
+          const n = parecidosComRegra($('#erTexto').value, { valor: sinal }, ex).length;
+          $('#erN').textContent = n ? `Pega ${n} ${n === 1 ? 'lançamento' : 'lançamentos'} no app.` : 'Nenhum lançamento no app agora; vale para os próximos.';
+        };
+        ['#erTexto', '#erMin', '#erMax'].forEach(id => { $(id).oninput = conta; });
+        $('#erCat').onchange = conta;
+        conta();
+      },
+      onOk: async () => {
+        const texto = norm($('#erTexto').value);
+        if (!texto) { $('#erTexto').focus(); return false; }
+        const [catId, subId = ''] = $('#erCat').value.split('|');
+        const ex = lerExtrasRegra('#erMin', '#erMax', '#erNome');
+        const nova = { ...r, texto, catId, subId };
+        delete nova.min; delete nova.max; delete nova.nome;
+        Object.assign(nova, ex);
+        const i = state.regras.indexOf(r);
+        state.regras = state.regras.filter(x => x === r || chaveRegra(x) !== chaveRegra(nova));
+        state.regras[state.regras.indexOf(r)] = nova;
+        if (i < 0) state.regras.unshift(nova);
+        await kvSet('regras', state.regras);
+        const sinal = getCat(catId)?.tipo === 'receita' ? 1 : -1;
+        const lista = parecidosComRegra(texto, { valor: sinal }, ex);
+        for (const x of lista) Object.assign(x, { catId, subId, catOrigem: 'regra' });
+        if (lista.length) await dbPutLanc(lista);
+        treinarIA();
+        render();
+        toast(lista.length ? `Regra salva · ${lista.length} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} na categoria` : 'Regra salva');
+      }
+    });
+  }
+
+  function parecidosComRegra(texto, tx, faixa = {}) {
     if (!norm(texto)) return [];
     const sinal = tx ? Math.sign(tx.valor) : -1;
     return state.lancamentos.filter(x => x !== tx && x.catOrigem !== 'usuario' &&
-      Math.sign(x.valor) === sinal && casaRegra(textoBusca(x.desc), texto, false, true, x.descHash || x.desc));
+      Math.sign(x.valor) === sinal && casaFaixa(faixa, x.valor) && casaRegra(textoBusca(x.desc), texto, false, true, x.descHash || x.desc));
   }
 
   /** Cria (ou troca) a regra e aplica a todos os lançamentos parecidos que ela não classificou à mão. */
-  async function criarRegraEAplicar(texto, catId, subId, tx, pessoas = [], partes = {}, antes = null) {
+  async function criarRegraEAplicar(texto, catId, subId, tx, pessoas = [], partes = {}, antes = null, extras = {}) {
     const chave = norm(texto);
     if (!chave || !getCat(catId)) return 0;
     const temPartes = Object.keys(partes).length > 0;
-    state.regras = state.regras.filter(r => norm(r.texto) !== chave);
-    state.regras.unshift({ texto: chave, catId, subId, ...(pessoas.length ? { pessoas: [...pessoas] } : {}),
-      ...(temPartes ? { partes: { ...partes } } : {}) });
+    const nova = { texto: chave, catId, subId, ...extras, ...(pessoas.length ? { pessoas: [...pessoas] } : {}),
+      ...(temPartes ? { partes: { ...partes } } : {}) };
+    state.regras = state.regras.filter(r => chaveRegra(r) !== chaveRegra(nova));
+    state.regras.unshift(nova);
     await kvSet('regras', state.regras);
-    const lista = parecidosComRegra(chave, tx);
+    const lista = parecidosComRegra(chave, tx, extras);
     for (const x of lista) {
       if (antes && !antes.has(x.id)) antes.set(x.id, JSON.parse(JSON.stringify(x)));
       Object.assign(x, { catId, subId, catOrigem: 'regra' });
@@ -2974,6 +3162,9 @@
             }).join('')}</div>
             <div id="dlPartes"></div>
           </div>` : ''}
+        <label id="dlCompWrap">Conta no mês de
+          <select id="dlComp"></select>
+        </label>
         <label id="dlRatWrap">Valor a receber de rateio (opcional)
           <input type="text" id="dlRat" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${tx && tx.rateioEsperado ? campoValor(tx.rateioEsperado) : ''}">
         </label>
@@ -2981,6 +3172,14 @@
           <label class="chk"><input type="checkbox" id="dlRegraOn"> <span id="dlRegraOnTxt">Fazer o mesmo com os parecidos (os que já estão no app e os próximos)</span></label>
           <div id="dlRegraCorpo">
             <label>Parecidos: descrição com o texto<input id="dlRegraTxt" maxlength="60"></label>
+            <details class="regra-mais" id="dlRegraMais">
+              <summary>Mais opções: faixa de valor e nome</summary>
+              <div class="regra-faixa">
+                <label>Só se o valor for de<input id="dlRegraMin" inputmode="decimal" autocomplete="off" placeholder="sem mínimo"></label>
+                <label>até<input id="dlRegraMax" inputmode="decimal" autocomplete="off" placeholder="sem máximo"></label>
+              </div>
+              <label>Mostrar na lista como<input id="dlRegraNome" maxlength="40" autocomplete="off" placeholder="ex.: Aluguel"></label>
+            </details>
             <label class="chk" id="dlRegraPesWrap" hidden><input type="checkbox" id="dlRegraPes"> Marcar também <b id="dlRegraPesNomes"></b> nos parecidos</label>
             <p id="dlRegraN" style="margin:0"></p>
             <p class="mut" id="dlRegraEx" style="margin:0"></p>
@@ -3109,7 +3308,7 @@
           $('#dlRegraPesWrap').hidden = !sel.length || soPes;
           $('#dlRegraPesNomes').textContent = nomesPessoas(sel);
           if (!marcouRegraPes) $('#dlRegraPes').checked = dlTipo.value === 'receita';
-          const lista = parecidosComRegra(txt.value, tx);
+          const lista = parecidosComRegra(txt.value, tx, lerExtrasRegra('#dlRegraMin', '#dlRegraMax', '#dlRegraNome'));
           $('#dlRegraN').textContent = lista.length
             ? `Vale também para ${lista.length} ${lista.length === 1 ? 'lançamento que já está' : 'lançamentos que já estão'} no app.`
             : 'Nenhum outro lançamento no app tem esse texto; vale para os próximos.';
@@ -3121,8 +3320,21 @@
         dlCat.onchange = () => { syncSubs(); atualizar(); };
         dlSub.onchange = atualizar;
         txt.oninput = atualizar;
+        $('#dlRegraMin').oninput = atualizar;
+        $('#dlRegraMax').oninput = atualizar;
         renderPartes();
         const pesIni = chavePes();
+        // Mês de competência: o da data, o anterior ou o seguinte
+        const syncComp = () => {
+          const d = $('#dlData').value || hojeStr();
+          const m = d.slice(0, 7);
+          const atual = (tx && tx.competencia) || m;
+          const ops = [addMes(m, -1), m, addMes(m, 1)];
+          if (!ops.includes(atual)) ops.push(atual);
+          $('#dlComp').innerHTML = ops.map(x => `<option value="${x}"${x === atual ? ' selected' : ''}>${labelMes(x)}${x === m ? ' (o da data)' : ''}</option>`).join('');
+        };
+        syncComp();
+        $('#dlData').addEventListener('change', syncComp);
         atualizar();
       },
       onOk: async () => {
@@ -3173,7 +3385,8 @@
               ...(pessoasSel.length ? { pessoas: [...pessoasSel] } : {}),
               ...(temPartes ? { partes: { ...partesSel } } : {}),
               parcela: nParc > 1 ? `${p}/${nParc}` : '',
-              rateioEsperado: p === 1 && rat > 0 ? round2(rat) : 0
+              rateioEsperado: p === 1 && rat > 0 ? round2(rat) : 0,
+              ...(nParc === 1 && $('#dlComp').value && $('#dlComp').value !== data.slice(0, 7) ? { competencia: $('#dlComp').value } : {})
             });
           }
           state.lancamentos.push(...criados);
@@ -3193,6 +3406,8 @@
           if (pessoasSel.length) tx.pessoas = pessoasSel; else delete tx.pessoas;
           if (temPartes) tx.partes = { ...partesSel }; else delete tx.partes;
           tx.rateioEsperado = tipo === 'gasto' ? round2(rat) : 0;
+          const comp = $('#dlComp').value;
+          if (comp && comp !== tx.data.slice(0, 7)) tx.competencia = comp; else delete tx.competencia;
           await dbPutLanc(tx);
 
           let mudouConta = false;
@@ -3208,7 +3423,7 @@
         const comPes = soPessoa || (!$('#dlRegraPesWrap').hidden && $('#dlRegraPes').checked);
         const aplicados = !comParecidos ? 0
           : await criarRegraEAplicar($('#dlRegraTxt').value, catId, subId, tx,
-            comPes ? pessoasSel : [], comPes ? partesSel : {}, antes);
+            comPes ? pessoasSel : [], comPes ? partesSel : {}, antes, lerExtrasRegra('#dlRegraMin', '#dlRegraMax', '#dlRegraNome'));
         const soltos = desfazerEstornosSoltos();
         if (soltos.length) await dbPutLanc(soltos);
 
@@ -3230,7 +3445,7 @@
    */
   function classificarUmPorUm(fila = null, i = 0) {
     const sem = id => { const t = state.lancamentos.find(x => x.id === id); return t && !getCat(t.catId) ? t : null; };
-    const ids = fila || lancamentosDoMes(state.mes).filter(tx => ehGasto(tx) && !getCat(tx.catId))
+    const ids = fila || gastosDoMesRef(state.mes).filter(tx => ehGasto(tx) && !getCat(tx.catId))
       .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a)).map(tx => tx.id);
     let k = i;
     while (k < ids.length && !sem(ids[k])) k++;
@@ -3278,148 +3493,10 @@
   /* ---------- Vaquinha: muitos Pix pequenos que pagam de volta um gasto dela ---------- */
   // Ex.: ela pagou R$ 630 para a Arielle e 19 pessoas mandaram a parte delas. Esses Pix não são
   // "Entrou": abatem o gasto, que fica só com a parte dela.
-  const diaNum = tx => Date.parse(`${tx.data}T12:00:00Z`) / 86400000;
-  /** Quem mandou: 1ª palavra + 2 letras da 2ª (o banco corta: "CAROLINA SC" e "CAROLINA SCHUC" são a mesma pessoa). */
-  function chaveRemetente(tx) {
-    const nome = norm(limparPrefixos(tx.desc).split(' · ')[0]).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(Boolean);
-    return nome.length ? `${nome[0]} ${(nome[1] || '').slice(0, 2)}`.trim() : '';
-  }
-  /** Quem manda dinheiro em vários meses (salário, pensão, alguém da família) não entra em vaquinha. */
-  function remetentesRecorrentes() {
-    const meses = {};
-    for (const e of state.lancamentos) {
-      if (e.valor <= 0) continue;
-      const k = chaveRemetente(e);
-      if (!k) continue;
-      (meses[k] = meses[k] || new Set()).add(e.data.slice(0, 7));
-    }
-    return new Set(Object.keys(meses).filter(k => meses[k].size >= 3));
-  }
-  /** Entrada que pode ser parte de vaquinha (de pessoa ou empresa), ainda não usada. */
-  function entradaLivre(e, recorrentes) {
-    if (e.valor <= 0 || e.vaquinhaDe || e.usadoAbate > 0 || e.estornoDe) return false;
-    if (e.pessoas && e.pessoas.length) return false;
-    if (['salario', 'pensao'].includes(e.catId)) return false; // pagamento de paciente, salário e pensão não são vaquinha
-    if (ehMov(e) && e.catOrigem !== 'regra') return false;
-    const t = norm(e.desc);
-    // rendimento do banco e cashback não são de vaquinha (mas "Rendimentos > Divisão de gastos" pode ser)
-    if (/RENDIMENTO|REND PAGO|JUROS|DIVIDENDO|CASHBACK|COR JURS/.test(t)) return false;
-    if (RE_ESTORNO.test(t) || pareceMesmaTitularidade(t)) return false;
-    return !recorrentes.has(chaveRemetente(e));
-  }
-
-  /**
-   * Procura vaquinhas: gasto de R$ 100 ou mais e, de 3 dias antes a 7 depois, Pix recebidos de pelo
-   * menos 3 remetentes diferentes, cada um até 40% do gasto, somando de 30% a 120% dele.
-   * Também acha quem completa depois: Pix novo de quem já mandou para uma vaquinha, até 30 dias.
-   */
-  function sugestoesVaquinha() {
-    const P = POLITICA.vaquinha;
-    const nao = new Set(state.vaqNao || []);
-    const recorrentes = remetentesRecorrentes();
-    const livres = state.lancamentos.filter(e => entradaLivre(e, recorrentes));
-    const usadas = new Set();
-    const novas = [];
-    const gastos = state.lancamentos.filter(g => g.valor <= -P.gastoMin && !ehMov(g) && !g.vaquinha && !nao.has(g.id)
-      && !ehCartao(g.contaId) && valorLiquidoGasto(g) >= P.gastoMin);
-    const cands = [];
-    for (const g of gastos) {
-      const v = Math.abs(g.valor);
-      const dg = diaNum(g);
-      const es = livres.filter(e => diaNum(e) >= dg - P.diasAntes && diaNum(e) <= dg + P.diasDepois && e.valor <= v * P.maxPorPessoa);
-      const quem = new Set(es.map(chaveRemetente));
-      const soma = somaR(es, e => e.valor);
-      if (quem.size < P.minPessoas || soma < v * P.somaMin || soma > v * P.somaMax) continue;
-      const mesmoDia = es.filter(e => e.data === g.data).length;
-      cands.push({ g, es, soma: round2(soma), pessoas: quem.size, nota: mesmoDia * 10 - Math.abs(soma - v) / v });
-    }
-    for (const c of cands.sort((a, b) => b.nota - a.nota)) {
-      const es = c.es.filter(e => !usadas.has(e.id));
-      if (es.length < P.minPessoas) continue;
-      es.forEach(e => usadas.add(e.id));
-      novas.push({ tipo: 'nova', g: c.g, es, soma: somaR(es, e => e.valor), pessoas: new Set(es.map(chaveRemetente)).size });
-    }
-    // quem completa depois
-    const atrasadas = [];
-    for (const g of state.lancamentos.filter(x => x.vaquinha && x.vaquinha.tipo !== 'devolucao')) {
-      const quem = new Set(state.lancamentos.filter(e => e.vaquinhaDe === g.id).map(chaveRemetente));
-      const dg = diaNum(g);
-      for (const e of livres) {
-        if (usadas.has(e.id) || nao.has(`${g.id}:${e.id}`)) continue;
-        if (diaNum(e) < dg - P.diasAntes || diaNum(e) > dg + P.diasCompletar || e.valor > Math.abs(g.valor) * P.maxPorPessoa) continue;
-        if (!quem.has(chaveRemetente(e))) continue;
-        usadas.add(e.id);
-        atrasadas.push({ tipo: 'atrasada', g, es: [e], soma: e.valor, pessoas: 1 });
-      }
-    }
-    return [...novas, ...atrasadas];
-  }
-
-  /** "JOSEFINA N" e "JOSEFINA NUNE" são a mesma pessoa (o banco corta o nome de jeitos diferentes). */
-  const nomesBatem = (a, b) => {
-    const x = a.split(' '), y = b.split(' ');
-    return x.length >= 2 && y.length >= 2 && x[0] === y[0] && (x[1].startsWith(y[1]) || y[1].startsWith(x[1]));
-  };
-  /** Até 4 lançamentos que somam exatamente o valor (ou null). */
-  function somaExata(es, alvo) {
-    const n = Math.min(es.length, 10);
-    for (let m = 1; m < (1 << n); m++) {
-      let soma = 0, k = 0;
-      const c = [];
-      for (let i = 0; i < n; i++) if (m & (1 << i)) { soma += es[i].valor; c.push(es[i]); k++; }
-      if (k <= POLITICA.devolucao.maxPix && Math.abs(soma - alvo) < 0.005) return c;
-    }
-    return null;
-  }
-
-  /**
-   * Dinheiro que saiu e voltou, e não é dela: nem gasto, nem entrada.
-   * 1) Mesmo nome e mesmo valor, nos dois sentidos, em até 10 dias: paciente pagou na conta errada e ela
-   *    devolveu (entrou e saiu), ou ela mandou e a pessoa devolveu (saiu e entrou).
-   * 2) Valor com centavos devolvido exato pela mesma pessoa, em até 4 Pix, de 3 dias antes a 10 depois
-   *    (pagou R$ 1.923,19 pela irmã e a irmã mandou R$ 1.100 + R$ 823,19). Valor redondo fica de fora:
-   *    R$ 500 que sai e R$ 500 que entra é coincidência demais.
-   */
-  function sugestoesDevolucao() {
-    const P = POLITICA.devolucao;
-    const nao = new Set(state.vaqNao || []);
-    const livre = tx => !ehMov(tx) && !tx.vaquinha && !tx.vaquinhaDe && !(tx.abatido > 0) && !(tx.usadoAbate > 0)
-      && !tx.estornoDe && !tx.estornoPor;
-    const nome = tx => nomeDaTransf(tx.desc);
-    const redondo = v => Math.abs(v - Math.round(v / 10) * 10) < 0.005;
-    const ents = state.lancamentos.filter(e => e.valor > 0 && livre(e) && !(e.pessoas && e.pessoas.length)
-      && !RE_ESTORNO.test(norm(e.desc)) && !pareceMesmaTitularidade(norm(e.desc)) && !/RENDIMENTO|JUROS|CASHBACK/.test(norm(e.desc)));
-    const usados = new Set();
-    const out = [];
-    const gastos = state.lancamentos.filter(g => g.valor <= -P.gastoMin && livre(g) && !ehCartao(g.contaId) && !nao.has(`dev:${g.id}`))
-      .sort((a, b) => a.data.localeCompare(b.data));
-    for (const g of gastos) {
-      const v = round2(-g.valor);
-      const dg = diaNum(g);
-      const ng = nome(g);
-      const par = ents.find(e => !usados.has(e.id) && Math.abs(e.valor - v) < 0.005 && Math.abs(diaNum(e) - dg) <= P.diasMesmoValor && nomesBatem(nome(e), ng));
-      if (par) {
-        usados.add(par.id);
-        out.push({ tipo: 'devolucao', g, es: [par], soma: v, mesmoNome: true, pessoas: 1 });
-        continue;
-      }
-      if (v < P.exatoMin || redondo(v)) continue;
-      const cand = ents.filter(e => !usados.has(e.id) && diaNum(e) >= dg - P.diasAntes && diaNum(e) <= dg + P.diasDepois && e.valor <= v + 0.005);
-      const grupos = [];
-      for (const e of cand) {
-        const gr = grupos.find(x => nomesBatem(nome(x[0]), nome(e)));
-        if (gr) gr.push(e); else grupos.push([e]);
-      }
-      for (const es of grupos) {
-        const comb = somaExata(es, v);
-        if (!comb) continue;
-        comb.forEach(e => usados.add(e.id));
-        out.push({ tipo: 'devolucao', g, es: comb, soma: v, mesmoNome: false, pessoas: 1 });
-        break;
-      }
-    }
-    return out;
-  }
+  // Vaquinha e devolução: a detecção mora em sugestoes.js
+  const { chaveRemetente, nomesBatem, somaExata, sugestoesVaquinha, sugestoesDevolucao } = window.BolsoSugestoes({
+    state, RE_ESTORNO, ehCartao, ehMov, limparPrefixos, nomeDaTransf, pareceMesmaTitularidade, valorLiquidoGasto
+  });
 
   /** Abate as entradas no gasto (guarda como estavam, para desfazer). */
   async function aplicarVaquinha(g, es, tipo = 'vaquinha') {
@@ -3433,8 +3510,11 @@
       e.vaqValor = v;
       e.usadoAbate = round2((Number(e.usadoAbate) || 0) + v);
       e.vaquinhaDe = g.id;
-      // Não é dinheiro que entrou: fica como "não conta", ligado ao gasto
-      Object.assign(e, { catId: 'transf', subId: '', catOrigem: 'usuario' });
+      // Não é dinheiro que entrou: fica como "não conta", ligado ao gasto. Se a pessoa mandou mais do que
+      // faltava, a sobra é entrada de verdade (DECISOES.md, item 27): o Pix fica com a categoria que tinha
+      // (ou sem categoria, para ela escolher) e só a sobra conta em Entrou.
+      if (valorLiquidoEntrada(e) <= 0.004) Object.assign(e, { catId: 'transf', subId: '', catOrigem: 'usuario' });
+      else if (ehMov(e)) Object.assign(e, { catId: '', subId: '', catOrigem: '' });
       resta = round2(resta - v);
       total = round2(total + v);
       mud.push(e);
@@ -3593,7 +3673,10 @@
           const v = Math.min(dispEntrada, Math.max(0, parseValor($('#rtValor').value) || 0));
           if (!alvo) return;
           const novoGasto = round2(Math.max(0, valorLiquidoGasto(alvo) - v));
-          $('#rtPrev').innerHTML = `O gasto <b>${esc(alvo.desc)}</b> passará a contar como <b class="num">${moed(novoGasto)}</b> no orçamento e esta entrada não inflará suas receitas.`;
+          const usa = Math.min(v, valorLiquidoGasto(alvo));
+          const sobra = round2(dispEntrada - usa);
+          $('#rtPrev').innerHTML = `O gasto <b>${esc(alvo.desc)}</b> passará a contar como <b class="num">${moed(novoGasto)}</b> no orçamento.`
+            + (sobra > 0.004 ? ` Sobram <b class="num">${moed(sobra)}</b> desta entrada, que continuam contando como dinheiro que entrou.` : ' Esta entrada não inflará suas receitas.');
         };
         $('#rtAlvo').onchange = syncPrev;
         $('#rtValor').oninput = syncPrev;
@@ -3608,7 +3691,8 @@
 
         alvo.abatido = round2((Number(alvo.abatido) || 0) + v);
         txEntrada.usadoAbate = round2((Number(txEntrada.usadoAbate) || 0) + v);
-        if (!txEntrada.catId) Object.assign(txEntrada, { catId: 'transf', subId: '', catOrigem: 'usuario' });
+        // Usou a entrada inteira: não conta. Sobrou parte: a sobra continua contando como entrada.
+        if (!txEntrada.catId && valorLiquidoEntrada(txEntrada) <= 0.004) Object.assign(txEntrada, { catId: 'transf', subId: '', catOrigem: 'usuario' });
 
         await dbPutLanc([alvo, txEntrada]);
         toast(`Abatido ${moed(v)} em ${alvo.desc}`);
@@ -3742,6 +3826,37 @@
   const CATS_FIXAS = ['transf', 'pix', 'rendimentos', 'salario', 'outros'];
   const arv = { sel: '', modo: '' };
 
+  /**
+   * Busca em Ajustes > Categorias: mostra a categoria cujo nome bate (com todas as subcategorias)
+   * ou só as subcategorias que batem, dentro da categoria delas. Sem acento e sem maiúscula.
+   */
+  function filtrarArvore() {
+    const el = $('#cats-arvore');
+    const q = norm($('#catsBusca') ? $('#catsBusca').value : '');
+    if (!el) return;
+    let algum = false;
+    for (const cat of $$('.arv-cat', el)) {
+      const nomeCat = norm($(':scope > .arv-no span', cat)?.textContent);
+      const catBate = !q || nomeCat.includes(q);
+      let subBate = false;
+      for (const sub of $$('.arv-sub', cat)) {
+        const bate = catBate || norm($('.arv-no span', sub)?.textContent).includes(q);
+        sub.hidden = !bate;
+        if (bate) subBate = true;
+      }
+      cat.hidden = !(catBate || subBate);
+      if (!cat.hidden) algum = true;
+    }
+    // Título do grupo (Gastos, Entradas...) some se nada dele aparece
+    for (const ramo of $$('.arv-ramo', el)) {
+      let n = ramo.nextElementSibling, visivel = false;
+      while (n && !n.classList.contains('arv-ramo')) { if (!n.hidden) visivel = true; n = n.nextElementSibling; }
+      ramo.hidden = !visivel;
+    }
+    const nada = $('#catsNada');
+    if (nada) nada.hidden = algum;
+  }
+
   function renderArvoreCategorias() {
     const el = $('#cats-arvore');
     if (!el) return;
@@ -3805,6 +3920,7 @@
         </div>`).join('');
     }).join('');
 
+    filtrarArvore();
     $$('[data-arv-no]', el).forEach(b => {
       b.onclick = () => { arv.sel = arv.sel === b.dataset.arvNo ? '' : b.dataset.arvNo; arv.modo = ''; renderArvoreCategorias(); };
     });
@@ -4305,6 +4421,7 @@
   }
 
   function bindEventos() {
+    $('#catsBusca').addEventListener('input', filtrarArvore);
     ativarTeclado();
     $$('[data-go]').forEach(el => {
       el.onclick = () => irPara(el.dataset.go);
@@ -4545,7 +4662,7 @@
   // Página de testes (testes/rodar.html): expõe as funções puras e não abre o banco de dados nem a tela.
   if (window.BOLSO_TESTE) {
     window.BolsoTeste = {
-      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
+      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, nomeExibido, casaFaixa, mesDe, resumoAno, aplicarVaquinha, valorLiquidoEntrada, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
       somaExata, nomeDaTransf, chaveRemetente
     };

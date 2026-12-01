@@ -61,8 +61,16 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 ## Arquivos
 
 24. **Separados por assunto, sem ferramenta de build** (o app roda direto do GitHub Pages e offline):
-    `dados-padrao.js` (limites, regras embutidas, categorias iniciais) → `util.js` (dinheiro, datas, texto) → `leitores.js` (OFX e CSV) → `classificador.js` → `extrato-pdf.js` → `app.js` (banco, telas, sugestões).
-    Cada um expõe um objeto (`BolsoPadrao`, `BolsoUtil`, `BolsoLeitor`) e o `app.js` pega o que usa no topo. Arquivo novo entra no `index.html`, no `ATIVOS` do `sw.js` e em `testes/rodar.html`.
+    `dados-padrao.js` (limites, regras embutidas, categorias iniciais) → `util.js` (dinheiro, datas, texto) → `leitores.js` (OFX e CSV) → `classificador.js` → `sugestoes.js` (vaquinha e devolução) → `extrato-pdf.js` → `app.js` (banco, telas).
+    Cada um expõe um objeto (`BolsoPadrao`, `BolsoUtil`, `BolsoLeitor`) e o `app.js` pega o que usa no topo. `sugestoes.js` precisa do estado do app: é uma função (`BolsoSugestoes({ state, ... })`) que o `app.js` chama passando o que ela usa.
+    Arquivo novo entra no `index.html`, no `ATIVOS` do `sw.js` e em `testes/rodar.html`.
+
+## Regras, meses e reembolsos
+
+25. **Regra pode ter faixa de valor e nome** (`min`, `max`, `nome`). As com faixa são testadas antes das sem faixa, porque são mais específicas: o mesmo Pix para a mesma pessoa pode ser aluguel (R$ 1.000 a R$ 2.000) ou outra coisa. Mesmo texto com faixas diferentes são regras diferentes (`chaveRegra`). O nome só muda o que aparece na lista (`nomeExibido`); a descrição do banco continua guardada e na busca.
+26. **Mês de competência** (`tx.competencia`, opcional): a conta de novembro paga em dezembro pode contar em novembro. Vale para categorias, orçamento, maiores gastos, pessoas, ritmo e ano (`mesDe`). Entrou, Saiu e saldo continuam na data do extrato, para bater com o banco.
+27. **Reembolso maior que o gasto:** a parte que abateu o gasto não conta; a sobra conta como entrada. O Pix só vira "não conta" se foi usado inteiro. Em Entrou, uma entrada que abateu gasto (rateio ou vaquinha) conta só pelo que sobrou dela (`valorLiquidoEntrada`).
+    — Antes a sobra sumia: o Pix inteiro virava "não conta".
 
 ## Publicação
 

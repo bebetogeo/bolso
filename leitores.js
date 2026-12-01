@@ -129,23 +129,34 @@
     const linhas = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (linhas.length < 2) return null;
 
-    const candDelims = [';', ',', '\t'];
+    // Separador: o que dá mais colunas na maioria das linhas (a 1ª linha pode ser um título do banco,
+    // como "Extrato de Conta Corrente;;;;;" no BB).
+    const amostra = linhas.slice(0, 20);
     let delim = ';';
     let maxCols = 0;
-    for (const d of candDelims) {
-      const cols = splitCSVLine(linhas[0], d).length;
-      if (cols > maxCols) {
-        maxCols = cols;
+    for (const d of [';', ',', '\t']) {
+      const cont = {};
+      for (const l of amostra) { const n = splitCSVLine(l, d).length; cont[n] = (cont[n] || 0) + 1; }
+      const [cols] = Object.entries(cont).filter(([n]) => n > 1).sort((a, b) => b[1] - a[1] || b[0] - a[0])[0] || [1];
+      if (Number(cols) > maxCols) {
+        maxCols = Number(cols);
         delim = d;
       }
     }
     if (maxCols < 2) return null;
 
-    const rows = linhas.map(l => splitCSVLine(l, delim));
-    const firstRow = rows[0];
-    const hasHeader = firstRow.some(c => /data|date|desc|estab|hist|lanc|valor|amount|parcela/i.test(norm(c)));
-    const headers = hasHeader ? firstRow : firstRow.map((_, idx) => `Coluna ${idx + 1}`);
-    const dataRows = hasHeader ? rows.slice(1) : rows;
+    const rows = linhas.map(l => splitCSVLine(l, delim)).filter(r => r.some(c => c !== ''));
+    // Cabeçalho: a 1ª linha (entre as 15 primeiras) com uma coluna de data e uma de valor/descrição.
+    // Linhas antes dela (agência, conta, título) ficam de fora.
+    const RE_DATA = /^(DATA|DATE|DT)\b/;
+    const RE_OUTRA = /VALOR|AMOUNT|CREDITO|DEBITO|HISTORICO|DESCRICAO|ESTABELECIMENTO|LANCAMENTO|TITULO|MEMO/;
+    let iCab = rows.slice(0, 15).findIndex(r => r.some(c => RE_DATA.test(norm(c))) && r.some(c => RE_OUTRA.test(norm(c))));
+    if (iCab < 0) {
+      const primeira = rows[0];
+      iCab = primeira.some(c => /data|date|desc|estab|hist|lanc|valor|amount|parcela/i.test(norm(c))) ? 0 : -1;
+    }
+    const headers = iCab >= 0 ? rows[iCab] : rows[0].map((_, idx) => `Coluna ${idx + 1}`);
+    const dataRows = rows.slice(iCab + 1);
 
     return { headers, rows: dataRows };
   }

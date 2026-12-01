@@ -1254,6 +1254,23 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .vq-quem { max-height: 30vh; }
 .vq-quem li { display: flex; justify-content: space-between; gap: 8px; font-size: 0.88rem; padding: 5px 0; border-top: 1px solid var(--lin); }
 /* Categorias em árvore (Ajustes) */
+.ano-tab { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 0.9rem; }
+.ano-tab th { text-align: right; font-weight: 500; color: var(--mut); font-size: 0.78rem; padding: 4px 0 6px; }
+.ano-tab th:first-child, .ano-tab td:first-child { text-align: left; }
+.ano-tab td { text-align: right; padding: 7px 0; border-top: 1px solid var(--lin); white-space: nowrap; }
+.ano-tab tbody tr { cursor: pointer; }
+.ano-tab tr.on td { font-weight: 700; }
+.ano-tab tfoot td { font-weight: 700; border-top: 2px solid var(--lin); }
+.ano-tab .pos { color: var(--pos, inherit); }
+.ano-tab .neg { color: var(--neg, inherit); }
+.ano-sub { margin: 14px 0 0; font-weight: 600; font-size: 0.92rem; }
+.ano-sub small { color: var(--mut); font-weight: 400; }
+.regra-mais { margin: 6px 0 2px; }
+.regra-mais summary { cursor: pointer; color: var(--mut); font-size: 0.9rem; }
+.regra-mais[open] summary { margin-bottom: 6px; }
+.regra-faixa { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.arv-busca { width: 100%; margin: 12px 0 0; }
+.arv-nada { margin: 10px 0 0; }
 .arv-ramo { font-size: 0.78rem; color: var(--mut); text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 0 4px; }
 .arv-no { appearance: none; display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 0.95rem; text-align: left; padding: 9px 8px; border-radius: 10px; cursor: pointer; }
 .arv-no:hover { background: var(--card-alt); }

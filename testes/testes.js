@@ -198,6 +198,67 @@
   igual('Passo 6: regra feita com "AMP" perde a palavra solta', B.state.regras[0].texto, 'RESTAURANTE SABOR ARTE');
   conferir('Regra consertada casa com a descrição consertada', B.classificarPorRegra('RESTAURANTE SABOR & ARTE', -92)?.catId === 'alimentacao');
 
+  /* ---------- Regra com faixa de valor e nome ---------- */
+  secao('Regra com faixa de valor e nome (DECISOES 25)');
+  zerar();
+  B.state.regras = [
+    { texto: 'PIX ENVIADO MARIA TESTE', catId: 'pix', subId: '' },
+    { texto: 'PIX ENVIADO MARIA TESTE', catId: 'moradia', subId: 'aluguel', min: 1000, max: 2000, nome: 'Aluguel' }
+  ];
+  igual('R$ 1.500 cai na regra com faixa (Moradia), mesmo ela estando depois na lista', B.classificarPorRegra('PIX ENVIADO MARIA TESTE', -1500)?.catId, 'moradia');
+  igual('R$ 50 cai na regra sem faixa (Pix)', B.classificarPorRegra('PIX ENVIADO MARIA TESTE', -50)?.catId, 'pix');
+  igual('Limites entram: R$ 2.000,00 ainda é aluguel', B.classificarPorRegra('PIX ENVIADO MARIA TESTE', -2000)?.catId, 'moradia');
+  igual('Nome na lista vem da regra que pega', B.nomeExibido(tx('2026-03-05', -1500, 'PIX ENVIADO MARIA TESTE')), 'Aluguel');
+  igual('Fora da faixa, fica a descrição do banco', B.nomeExibido(tx('2026-03-05', -50, 'PIX ENVIADO MARIA TESTE')), 'PIX ENVIADO MARIA TESTE');
+  conferir('casaFaixa sem limites aceita qualquer valor', B.casaFaixa({}, -99999) && B.casaFaixa({ min: 10 }, -10) && !B.casaFaixa({ max: 10 }, -10.01));
+
+  /* ---------- Competência ---------- */
+  secao('Mês de competência (DECISOES 26)');
+  zerar();
+  B.state.lancamentos.push(
+    tx('2026-12-05', -200, 'CEMIG CONTA DE NOVEMBRO', { catId: 'moradia', competencia: '2026-11' }),
+    tx('2026-12-10', -50, 'PADARIA', { catId: 'alimentacao' }));
+  const rNov = B.resumoMes('2026-11'), rDez = B.resumoMes('2026-12');
+  igual('Novembro: a conta paga em dezembro conta nos gastos de novembro', rNov.gastos, 200);
+  igual('Novembro: mas não passou no banco em novembro (Saiu 0)', rNov.saiu, 0);
+  igual('Dezembro: gastos só a padaria', rDez.gastos, 50);
+  igual('Dezembro: Saiu do banco tem os dois (igual ao extrato)', rDez.saiu, 250);
+  igual('mesDe usa a competência', B.mesDe(B.state.lancamentos[0]), '2026-11');
+  const ano = B.resumoAno('2026');
+  igual('Ano: gastos somam os dois meses', ano.gastos, 250);
+  igual('Ano: maior categoria é Moradia', ano.cats[0]?.[0], 'moradia');
+
+  /* ---------- Sobra do reembolso ---------- */
+  secao('Reembolso maior que o gasto (DECISOES 27)');
+  zerar();
+  B.state.exemplo = true; // não grava no banco
+  const gasto = tx('2026-04-10', -100, 'PIZZARIA', { catId: 'alimentacao' });
+  const pixA = tx('2026-04-11', 80, 'PIX RECEBIDO AMIGA A');
+  const pixB = tx('2026-04-11', 70, 'PIX RECEBIDO AMIGA B');
+  B.state.lancamentos.push(gasto, pixA, pixB);
+  await B.aplicarVaquinha(gasto, [pixA, pixB]);
+  igual('O gasto fica zerado (sua parte 0)', B.valorNoTotal(gasto), 0);
+  igual('O Pix usado inteiro vira "não conta"', pixA.catId, 'transf');
+  igual('O Pix com sobra não vira "não conta"', pixB.catId, '');
+  igual('Sobram R$ 50 desse Pix', B.valorLiquidoEntrada(pixB), 50);
+  igual('Entrou do mês = só a sobra (R$ 50)', B.resumoMes('2026-04').entrou, 50);
+  B.state.exemplo = false;
+
+  /* ---------- CSV com cabeçalho do banco ---------- */
+  secao('CSV do BB (linhas de título antes do cabeçalho)');
+  try {
+    const blob = await (await fetch('bb_conta.csv')).blob();
+    const txt = await B.lerArquivoTexto(new File([blob], 'bb_conta.csv'));
+    const p = window.BolsoLeitor.parseCSVBruto(txt);
+    igual('Acha o cabeçalho na 4ª linha', p.headers.slice(0, 2), ['Data', 'Histórico']);
+    conferir('Colunas de crédito e débito separadas', p.headers.some(h => /Cr[ée]dito/.test(h)) && p.headers.some(h => /D[ée]bito/.test(h)));
+    conferir('Linhas de título e agência ficam de fora', !p.rows.some(r => /Ag[êe]ncia|Extrato de Conta/.test(r.join(' '))));
+  } catch (e) {
+    conferir('bb_conta.csv lido', false, e.message);
+  }
+  const p2 = window.BolsoLeitor.parseCSVBruto('Data;Lançamento;Detalhes;Valor;Tipo Lançamento\n01/05/2026;Pix - Enviado;Fulana;100,00;Saída\n02/05/2026;Pix - Recebido;Ciclano;30,00;Entrada');
+  igual('CSV com cabeçalho na 1ª linha continua igual', p2.headers, ['Data', 'Lançamento', 'Detalhes', 'Valor', 'Tipo Lançamento']);
+
   /* ---------- Arquivos de exemplo ---------- */
   secao('Leitura de OFX (arquivos em testes/)');
   for (const nome of ['bradesco_conta_sgml_1252.ofx', 'santander_conta_sgml.ofx', 'santander_cartao_xml_utf8.ofx']) {

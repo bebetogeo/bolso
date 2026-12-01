@@ -65,6 +65,7 @@
         <div class="cd" id="cardCats"></div>
         <div class="cd" id="cardOrc" hidden></div>
         <div class="cd" id="cardMaiores" hidden></div>
+        <div class="cd" id="cardAno" hidden></div>
       </div>
     </section>
 
@@ -198,6 +199,8 @@
       <div class="card">
         <h2>Categorias</h2>
         <p class="mut" style="margin:0">Toque numa categoria ou subcategoria para renomear, mudar a cor, criar subcategoria, mover de lugar ou excluir. O número é quantos lançamentos estão nela.</p>
+        <input type="search" id="catsBusca" class="arv-busca" placeholder="Procurar categoria ou subcategoria" autocomplete="off">
+        <p class="mut arv-nada" id="catsNada" hidden>Nenhuma categoria com esse nome.</p>
         <div class="arv" id="cats-arvore"></div>
         <div class="row">
           <input id="cNome" placeholder="Nova categoria" maxlength="40">
@@ -288,6 +291,7 @@
   <script src="util.js"></script>
   <script src="leitores.js"></script>
   <script src="classificador.js"></script>
+  <script src="sugestoes.js"></script>
   <script src="extrato-pdf.js"></script>
   <script src="app.js"></script>
 </body>

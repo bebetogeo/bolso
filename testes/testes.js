@@ -183,6 +183,21 @@
   for (const m of B.MIGRACOES.filter(m => m.n === 3 || m.n === 4)) await m.fn();
   igual('Rodar de novo não duplica categoria', B.state.categorias.length, nCats);
 
+  /* ---------- &amp; do OFX ---------- */
+  secao('Caracteres especiais do OFX (&amp;)');
+  igual('"SABOR &amp; ARTE" vira "SABOR & ARTE"', B.decodificarXML('SABOR &amp; ARTE'), 'SABOR & ARTE');
+  igual('&lt; &gt; &quot; &apos; e números (&#38; &#x26;)', B.decodificarXML('&lt;a&gt; &quot;b&quot; d&apos;c &#38; &#x26;'), '<a> "b" d\'c & &');
+  igual('"&amp;amp;" (escrito duas vezes) também', B.decodificarXML('M&amp;amp;M'), 'M&M');
+  igual('"&" sozinho e texto comum ficam como estão', B.decodificarXML('A & B; C&D'), 'A & B; C&D');
+  zerar();
+  B.state.lancamentos.push(tx('2026-03-01', -92, 'RESTAURANTE SABOR &amp; ARTE'), tx('2026-03-02', -10, 'PADARIA'));
+  B.state.regras = [{ texto: 'RESTAURANTE SABOR AMP ARTE', catId: 'alimentacao', subId: '' }, { texto: 'PADARIA', catId: 'alimentacao', subId: '' }];
+  const rx = B.migrarEntidadesXML();
+  igual('Passo 6: descrição gravada é consertada', B.state.lancamentos[0].desc, 'RESTAURANTE SABOR & ARTE');
+  igual('Passo 6: só regrava o que mudou', rx.lancamentos.length, 1);
+  igual('Passo 6: regra feita com "AMP" perde a palavra solta', B.state.regras[0].texto, 'RESTAURANTE SABOR ARTE');
+  conferir('Regra consertada casa com a descrição consertada', B.classificarPorRegra('RESTAURANTE SABOR & ARTE', -92)?.catId === 'alimentacao');
+
   /* ---------- Arquivos de exemplo ---------- */
   secao('Leitura de OFX (arquivos em testes/)');
   for (const nome of ['bradesco_conta_sgml_1252.ofx', 'santander_conta_sgml.ofx', 'santander_cartao_xml_utf8.ofx']) {
@@ -194,6 +209,7 @@
       conferir(`${nome}: ${itens.length} lançamentos, datas e valores válidos`,
         itens.length > 0 && itens.every(i => /^\d{4}-\d{2}-\d{2}$/.test(i.data) && Number.isFinite(i.valor)));
       conferir(`${nome}: acentos lidos certo (sem �)`, !itens.some(i => i.desc.includes('�')));
+      conferir(`${nome}: sem "&amp;" nas descrições`, !itens.some(i => /&(amp|lt|gt|quot|apos|#\d+);/.test(i.desc)));
     } catch (e) {
       conferir(`${nome}: leu sem erro`, false, e.message);
     }

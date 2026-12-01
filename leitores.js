@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const { norm, parseValor, parseData, round2 } = BolsoUtil;
+  const { norm, parseValor, parseData, round2, decodificarXML } = BolsoUtil;
 
   async function lerArquivoTexto(file) {
     const buf = await file.arrayBuffer();
@@ -44,7 +44,7 @@
   function parseOFX(txt, fileName) {
     const tagVal = (block, tag) => {
       const m = block.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'));
-      return m ? m[1].trim() : '';
+      return m ? decodificarXML(m[1]).trim() : '';
     };
 
     const org = tagVal(txt, 'ORG') || fileName.replace(/\.ofx$/i, '');

@@ -130,10 +130,31 @@
     }
   }
 
+  /**
+   * Texto de arquivo XML (OFX novo) vem com & < > " ' escritos como &amp; &lt; &gt; &quot; &apos;
+   * ou &#38;. Sem traduzir, "SABOR & ARTE" aparecia como "SABOR &amp; ARTE".
+   */
+  const ENTIDADES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  const RE_ENTIDADE = /&(?:(amp|lt|gt|quot|apos|nbsp)|#(\d{1,6})|#x([0-9a-f]{1,6}));/gi;
+  function decodificarXML(s) {
+    let txt = String(s ?? '');
+    // até 2 voltas: alguns bancos escrevem "&amp;amp;"
+    for (let i = 0; i < 2 && RE_ENTIDADE.test(txt); i++) {
+      RE_ENTIDADE.lastIndex = 0;
+      txt = txt.replace(RE_ENTIDADE, (m, nome, dec, hex) => {
+        if (nome) return ENTIDADES[nome.toLowerCase()];
+        const cp = dec ? Number(dec) : parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+      });
+    }
+    RE_ENTIDADE.lastIndex = 0;
+    return txt;
+  }
+
   window.BolsoUtil = Object.freeze({
     fmtBRL, fmtBRL0, fmtMes, fmtMesCurto, moed, esc,
     uid, mesAtualStr, hojeStr, addMes, labelMes, labelMesCurto,
     norm, campoValor, parseValor, parseData, round2, cent,
-    somaR, BYTE_1252, consertarAcentos
+    somaR, BYTE_1252, consertarAcentos, decodificarXML
   });
 })();

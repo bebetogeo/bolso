@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.11.0';
+  const VERSAO = '2.11.1';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -12,7 +12,7 @@
     fmtBRL, fmtBRL0, fmtMes, fmtMesCurto, moed, esc,
     uid, mesAtualStr, hojeStr, addMes, labelMes, labelMesCurto,
     norm, campoValor, parseValor, parseData, round2, cent,
-    somaR, BYTE_1252, consertarAcentos
+    somaR, BYTE_1252, consertarAcentos, decodificarXML
   } = window.BolsoUtil;
   const {
     lerArquivoTexto, RE_TIPO_BANCO, limparContraparte, limparDescOFX, limparDescricao, parseOFX,
@@ -295,6 +295,30 @@
     return { contas, lancamentos: mudados };
   }
 
+  /**
+   * Passo 6 (2.11.1): descrições de OFX em XML gravadas com "&amp;" (e &lt;, &#38;...) viram o caractere.
+   * A regra que ela criou a partir de uma delas tinha a palavra solta "AMP": sai, para continuar casando.
+   * A chave de repetidos (hashImport) não muda: o OFX tem FITID, que é o que reconhece o repetido.
+   */
+  function migrarEntidadesXML() {
+    const tem = s => typeof s === 'string' && /&(?:[a-z]+|#\d+|#x[0-9a-f]+);/i.test(s);
+    const mudados = [];
+    for (const tx of state.lancamentos) {
+      if (!tem(tx.desc) && !tem(tx.descHash)) continue;
+      tx.desc = decodificarXML(tx.desc);
+      if (tx.descHash) tx.descHash = decodificarXML(tx.descHash);
+      mudados.push(tx);
+    }
+    let regras = false;
+    for (const r of state.regras) {
+      const t = String(r.texto || '');
+      if (!/(^| )AMP( |$)/.test(t)) continue;
+      const novo = t.split(' ').filter(w => w !== 'AMP').join(' ');
+      if (novo) { r.texto = novo; regras = true; }
+    }
+    return { lancamentos: mudados, regras };
+  }
+
   /*
    * A lista. "legado" diz como o passo era marcado antes da 2.11 (para não rodar de novo num aparelho
    * que já tinha feito). Na cópia restaurada o legado não vale: quem diz o que falta é o número da cópia.
@@ -304,7 +328,8 @@
     { n: 2, nome: 'origem da categoria e saldos por data', fn: migrarCategoriasEAcentos },
     { n: 3, nome: 'categoria Pensão', fn: migrarPensao, legado: 'cat-pensao' },
     { n: 4, nome: 'categoria Seguros', fn: migrarSeguros, legado: 'cat-seguros' },
-    { n: 5, nome: 'valores em centavos exatos', fn: migrarCentavos }
+    { n: 5, nome: 'valores em centavos exatos', fn: migrarCentavos },
+    { n: 6, nome: '&amp; das descrições do OFX', fn: migrarEntidadesXML }
   ];
   const MIGRACAO = MIGRACOES[MIGRACOES.length - 1].n;
 
@@ -332,6 +357,7 @@
         const r = (await m.fn()) || {};
         if (r.categorias) await kvSet('categorias', state.categorias);
         if (r.contas) await kvSet('contas', state.contas);
+        if (r.regras) await kvSet('regras', state.regras);
         if (r.lancamentos && r.lancamentos.length) await dbPutLanc(r.lancamentos);
         rodados.push(m.n);
       }
@@ -4519,7 +4545,7 @@
   // Página de testes (testes/rodar.html): expõe as funções puras e não abre o banco de dados nem a tela.
   if (window.BOLSO_TESTE) {
     window.BolsoTeste = {
-      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
+      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
       somaExata, nomeDaTransf, chaveRemetente
     };

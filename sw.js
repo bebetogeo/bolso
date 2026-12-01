@@ -1,10 +1,13 @@
-const CACHE = 'bolso-v2.10.0';
+const CACHE = 'bolso-v2.11.0';
 const ATIVOS = [
   './',
   './index.html',
   './app.css',
   './tema.js',
   './app.js',
+  './dados-padrao.js',
+  './util.js',
+  './leitores.js',
   './classificador.js',
   './extrato-pdf.js',
   './vendor/pdf.min.js',

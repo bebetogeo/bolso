@@ -1,179 +1,26 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.10.0';
+  const VERSAO = '2.11.0';
 
-  /*
-   * Limites das sugestões automáticas, num lugar só (DECISOES.md, itens 13 e 14).
-   * Mudou um número aqui, anote o motivo lá.
-   */
-  const POLITICA = Object.freeze({
-    vaquinha: Object.freeze({
-      gastoMin: 100,        // R$ mínimos do gasto
-      minPessoas: 3,        // remetentes diferentes
-      maxPorPessoa: 0.4,    // cada Pix até 40% do gasto
-      somaMin: 0.3, somaMax: 1.2,
-      diasAntes: 3, diasDepois: 7,
-      diasCompletar: 30     // quem já mandou pode completar até 30 dias depois
-    }),
-    devolucao: Object.freeze({
-      gastoMin: 20,
-      diasMesmoValor: 10,   // mesmo nome e mesmo valor
-      exatoMin: 50,         // reembolso exato (com centavos) a partir de R$ 50
-      diasAntes: 3, diasDepois: 10,
-      maxPix: 4
-    })
-  });
+  // Partes que moram em outros arquivos (carregados antes deste no index.html)
+  const {
+    POLITICA, REGRAS_POR_CAT, REGRAS_PADRAO, REGRAS_GENERICAS, RE_EMPRESA, RE_CNPJ,
+    CATS_PADRAO
+  } = window.BolsoPadrao;
+  const {
+    fmtBRL, fmtBRL0, fmtMes, fmtMesCurto, moed, esc,
+    uid, mesAtualStr, hojeStr, addMes, labelMes, labelMesCurto,
+    norm, campoValor, parseValor, parseData, round2, cent,
+    somaR, BYTE_1252, consertarAcentos
+  } = window.BolsoUtil;
+  const {
+    lerArquivoTexto, RE_TIPO_BANCO, limparContraparte, limparDescOFX, limparDescricao, parseOFX,
+    splitCSVLine, parseCSVBruto
+  } = window.BolsoLeitor;
+
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
-
-  // Regras embutidas. O texto casa no começo de uma palavra ("UBER" pega "DL*UBERRIDES");
-  // com "=" no fim, só a palavra inteira ("MERCADO=" não pega "MERCADOPAGO").
-  // As mais longas são testadas primeiro, então "MERCADO LIVRE" ganha de "MERCADO".
-  // Não há lista pública de lojas brasileiras por categoria (as que existem são de códigos MCC, em inglês,
-  // que não vêm no extrato). Base: nossa lista, conferida com extratos reais, mais as redes com presença no
-  // Brasil do Name Suggestion Index do OpenStreetMap (BSD-3) e do Wikidata (CC0), sem nomes ambíguos.
-  // Palavras curtas e comuns em nomes de pessoas (DAS, DIA, EXTRA, MAX...) ficam de fora de propósito.
-  const REGRAS_POR_CAT = {
-    // "-": intermediários de pagamento; o nome não diz o que foi comprado, então o vocabulário não chuta.
-    '-': 'MERCADO PAGO|MERCADOPAGO|PIX MARKETPLACE|PAGSEGURO|PAG SEGURO|PICPAY|STONE PAGAMENTOS|CIELO=|GETNET|SUMUP|INFINITEPAY|VINDI=|ASAAS',
-    'transporte:app': 'UBER|99APP|99 POP|99POP|99 RIDE|99 TAXI|99TAXI|99 APP|CABIFY|INDRIVE|TAXI=|TAXIS=',
-    'transporte:combustivel': 'IPIRANGA|SHELL|POSTO=|POSTOS=|AUTO POSTO|AUTOPOSTO|PETROBRAS|COMBUST|RAIZEN|ALE COMBUSTIVEIS|ABASTEC|GNV=',
-    'transporte:pedagio': 'SEM PARAR|SEMPARAR|VELOE|CONECTCAR|MOVE MAIS|TAGGY|ESTACIONAMENTO|ESTACIONAM|ESTAPAR|PARKING|ROTATIVO|ZUL DIGITAL|INDIGO ESTAC|MULTIPARK|PEDAGIO|ARTERIS|ECOVIAS|AUTOBAN|NOVADUTRA',
-    'transporte:manutencao': 'OFICINA MEC|OFICINA DE=|OFICINA AUTO|AUTO OFICINA|OFICINA DO CARRO|OFICINA DA MOTO|OFICINA MOTO|BORRACHARIA|AUTO PECAS|AUTOPECAS|LAVA JATO|LAVAJATO|LAVA RAPIDO|PNEUS=|PNEU=|MECANICA|AUTO CENTER|AUTOCENTER|FUNILARIA|DPASCHOAL|AUTOZONE',
-    'seguros:carro': 'SEGURO AUTO|PORTO SEGURO AUTO|YOUSE|AZUL SEGURO|AZUL SEGUROS|SEGURO VEICULO|TOKIO MARINE AUTO|HDI SEGUROS|ALLIANZ AUTO',
-    'seguros:vida': 'SEGURO DE VIDA|SEGURO VIDA|PRUDENTIAL|METLIFE|MONGERAL|ICATU SEGUROS|MAPFRE VIDA|AZOS=',
-    'seguros:residencial': 'SEGURO RESIDENCIAL|SEGURO RESID|SEGURO CASA|SEGURO FIANCA|SEGURO INCENDIO',
-    'transporte': 'BILHETE UNICO|SPTRANS|BHBUS|OTIMO=|CPTM|METRO SP|METROSP|METRO RIO|METRORIO|SUPERVIA|RIOCARD|JAE=|TOP TRANSPORTE|TRANSFACIL|CBTU|ONIBUS|RECARGA TRANSPORTE|LOCALIZA|MOVIDA|UNIDAS|RENT A CAR',
-    'alimentacao:delivery': 'IFOOD|IFD=|RAPPI|ZE DELIVERY|AIQFOME|UBER EATS|JAMES DELIVERY|DELIVERY MUCH|ANOTA AI|ANOTAAI|DELIVERY',
-    'alimentacao:mercado': 'SUPERMERC|HIPERMERC|MERCADO=|MERCEARIA|MERCADINHO|MINIMERC|MINI MERC|SACOLAO|HORTIFRUTI|HORTI FRUTI|QUITANDA|VAREJAO|FEIRA=|FEIRAS=|ATACADAO|ATACADIS|ATACAREJO|ASSAI|CARREFOUR|PAO DE ACUCAR|MAKRO|SAMS CLUB|BIG BOMPRECO|BOMPRECO|ZONA SUL|PREZUNIC|SONDA=|ST MARCHE|ZAFFARI|ANGELONI|GIASSI|CONDOR=|BISTEK|COMPER=|SAVEGNAGO|NAGUMO|ROLDAO|TENDA ATACADO|FORT ATACAD|GBARBOSA|DAVO=|VERDEMAR|SUPER NOSSO|EPA=|MART MINAS|BAHAMAS|VILLEFORT|BH SUPER|DAKI=|OXXO|AMPM|MINI EXTRA|MERCANTIL ATACADO|MIX MATEUS|SUPERMARKET=|COVABRA|SAM S CLUB|MUNDO VERDE|BIO MUNDO|SWIFT=|CONVENIENCIA|DMA DISTRIBUIDORA|CARNE=|CARNES=|ACOUGUE|CASA DE CARNE|FRIGORIF|PEIXARIA|LATICINIO|GRANEL|EMPORIO|PANIFICADORA',
-    'alimentacao:restaurante': 'PADARIA|RESTAUR|LANCHONETE|LANCHES|SORVETERIA|SORVETES|GELATO|ACAI=|ACAITERIA|MARMITARIA|MARMITEX|CAFE=|CAFES=|CAFETERIA|STARBUCKS|BAR=|BARES=|BOTECO|BOTEQUIM|CHOPP|CHOPERIA|CERVEJARIA|PUB=|PIZZA=|PIZZAS=|PIZZARIA|DOMINOS|HAMBURG|BURGER|BURGUER|MCDONALD|BOBS=|HABIBS|GIRAFFAS|SPOLETO|CHINA IN BOX|KFC=|POPEYES|OUTBACK|SUBWAY|COCO BAMBU|MADERO|CHURRASC|ESPETINHO|ESPETO=|GRILL=|COMIDA=|EMPADA|PASTELARIA|PASTEL=|SALGADOS|ESFIHA|TAPIOCA|CREPERIA|SUSHI|TEMAKERIA|JAPONES|CANTINA|BISTRO|GASTRONOMIA|BUFFET|SELF SERVICE|DOCERIA|CONFEITARIA|BOMBONIERE|CACAU SHOW|KOPENHAGEN|CHIQUINHO|BACIO DI LATTE|BISCOITO DE QUEIJO|CASA DO PAO DE QUEIJO|CHEIRIN BAO|GRAO ESPRESSO|REI DO MATE|THE COFFEE|MEGAMATTE|MILKY MOO|MR PRETZELS|TACO BELL|FREDDO|BENIHANA|MANA POKE|PATRONI|COSECHAS|HAVANNA|SODIE|BOLO DA MADRE|CASA DE BOLOS|BRASIL CACAU|BR MANIA|',
-    'saude:farmacia': 'DROGASIL|DROGA RAIA|RAIA|DROGARIA|DROGA=|DROGAO|DROGAL=|FARMAC|ULTRAFARMA|DROGARIAS PACHECO|ARAUJO LOJA|DROGARIA ARAUJO|PAGUE MENOS|PANVEL|NISSEI|VENANCIO|AGAFARMA|EXTRAFARMA|FARMA CONDE|UAI FARMA|DROGASMIL|MANIPULACAO',
-    'saude:plano': 'UNIMED|OMINT|AMIL=|HAPVIDA|NOTREDAME|NOTRE DAME|GNDI|PREVENT SENIOR|SULAMERICA SAUDE|BRADESCO SAUDE|PORTO SEGURO SAUDE|CASSI=|GEAP=|LABORATORIO|LABORAT|HERMES PARDINI|FLEURY|SABIN=|LAVOISIER|DELBONI|DIAGNOSTIC|CLINICA|POLICLINICA|CONSULTORIO|ODONTO|ORTODONT|ORAL UNIC|DENTISTA|DENTAL=|HOSPITAL|PRONTO SOCORRO|MEDICO|MEDICA=|MEDICINA|FISIOTERAP|PSICOLOG|PSIQUIATR|NUTRICION|FONOAUDIOL|DOCTORALIA|VACINA',
-    'saude:academia': 'SMART FIT|SMARTFIT|PANOBIANCO|SKYFIT|FITACTIVE|BLUEFIT|SELFIT|BODYTECH|BIO RITMO|BIORITMO|ACADEMIA|GYMPASS|WELLHUB|TOTALPASS|PILATES|CROSSFIT|NATACAO|YOGA=|IOGA=',
-    'saude': 'GROWTH SUPP|OTICA|OTICAS|MERCADAO DOS OCULOS|CHILLI BEANS',
-    'assinaturas:streaming': 'NETFLIX|SPOTIFY|AMAZON PRIME|AMAZONPRIME|PRIME VIDEO|HBOMAX|HBO MAX|HELPHBOMAX|DISNEY|GLOBOPLAY|YOUTUBE|DEEZER|PARAMOUNT|STAR PLUS|CRUNCHYROLL|APPLE TV|TELECINE|PREMIERE=|DAZN|MUBI=|AUDIBLE|KINDLE UNLIMITED|TIDAL=',
-    'assinaturas:software': 'APPLE COM|APPLE SERVICES|GOOGLE=|GOOGLE ONE|ICLOUD|MICROSOFT|CHATGPT|OPENAI|ANTHROPIC|CLAUDE AI|CANVA|ADOBE|DROPBOX|NOTION|ZOOM US|LINKEDIN|MCAFEE|NORTON',
-    'assinaturas': 'TINDER|BUMBLE|ASSINATURA',
-    'moradia:energia': 'CEMIG|ENEL=|CPFL|LIGHT=|LIGHT SESA|ENERGISA|EQUATORIAL|NEOENERGIA|COELBA|CELPE|COSERN|ELEKTRO|COPEL|CELESC|CEEE|EDP=|RGE=|AMAZONAS ENERGIA|ENERGIA ELETRICA',
-    'moradia:agua': 'COPASA|SABESP|SANEPAR|CEDAE|EMBASA|CAESB|CAGECE|COMPESA|CASAN=|CORSAN|SANEAGO|SAAE=|DMAE=|AGUAS DE|GASMIG|COMGAS|NATURGY|ULTRAGAZ|LIQUIGAS|SUPERGASBRAS|COPAGAZ|NACIONAL GAS|DEPOSITO DE GAS',
-    'moradia:internet': 'VIVO=|VIVO FIBRA|TELEFONICA|CLARO=|CLARO NET|TIM=|TIM S A|OI MOVEL|OI FIBRA|NET SERVICOS|ALGAR|SKY=|BRISANET|DESKTOP=|RECARGA CEL|RECARGA DE CELULAR',
-    'moradia:aluguel': 'CONDOMINIO|COND EDIF|COND RESID|ALUGUEL|IMOBILIARIA|IMOVEIS|QUINTOANDAR|QUINTO ANDAR|LOFT=|LAVANDERIA|',
-    'compras:online': 'MERCADO LIVRE|MERCADOLIVRE|AMAZON=|AMAZON COM|AMAZON MARKETPLACE|SHOPEE|SHPP|SHEIN|ALIEXPRESS|TEMU=|MAGALU|MAGAZINE LUIZA|MAGAZINELUIZA|AMERICANAS|SUBMARINO|SHOPTIME|ENJOEI|OLX=|ELO7|PAYPAL',
-    'compras:vestuario': 'RENNER|RIACHUELO|C A MODAS|CEA=|ZARA=|HERING|MARISA=|PERNAMBUCANAS|YOUCOM|TORRA=|LOJAS AVENIDA|CAEDU|AREZZO|SCHUTZ|CENTAURO|NETSHOES|DAFITI|DECATHLON|NIKE=|ADIDAS|HAVAIANAS|MALWEE|FARM RIO|ANIMALE|LUPO=|PUKET|TRACK FIELD|OLYMPIKUS|VIVARA|PANDORA|ARAMIS|BROOKSFIELD|CAMISARIA COLOMBO|COLCCI|CRESCI E PERDI|PITICAS|TODOMODA|ZINZANE|CONSTANCE|SANTA LOLLA|USAFLEX|WORLD TENNIS|H STERN|CALCADOS|SAPATARIA|BOUTIQUE|MODAS=|CONFECC',
-    'compras:casa': 'LEROY|TOK STOK|TOKSTOK|CASAS BAHIA|PONTO FRIO|PONTOFRIO|FAST SHOP|KABUM|MADEIRAMADEIRA|MOBLY|ETNA=|CAMICADO|TELHANORTE|HAVAN=|SODIMAC|POLISHOP|IBYTE|LASER ELETRO|MMARTAN|PRECOLANDIA|CASA DO CONSTRUTOR|RI HAPPY|MARABRAZ|QUERO QUERO|CYBELAR|LOJAS KOERICH|LOJAS COLOMBO|LOJAS BENOIT|COPPEL|ARMAZEM PARAIBA|DAISO|LE BISCUIT|IMAGINARIUM|CASA E VIDEO|ORTOBOM|COLCHOES|MATERIAL DE CONSTRUCAO|MAT CONSTR|MATERIAIS DE CONSTRUCAO|HOME CENTER|FERRAGENS|FERRAMENTAS|VIDRACARIA|TINTAS=|MARCENARIA|ARMARINHO|UTILIDADES|IPLACE',
-    'lazer:passeios': 'CINEMA|CINEMARK|MOVIECOM|KINOPLEX|CINEPOLIS|CINESYSTEM|UCI=|INGRESSO|TICKETMASTER|TICKET360|BILHETERIA|SYMPLA|EVENTIM|TEATRO|MUSEU|PARQUE DE DIVERSOES|ZOOLOGICO|AQUARIO|BOLICHE|KARAOKE|SOCIO TORCEDOR',
-    'lazer:viagens': 'BOOKING|AIRBNB|HOTEL|HOTEIS|HOSTEL|IBIS=|MERCURE|NOVOTEL|HOLIDAY INN|BEST WESTERN|BLUE TREE|DAYS INN|RESORT|POUSADA|DECOLAR|EXPEDIA|TRIVAGO|HURB=|CVC=|MAXMILHAS|123MILHAS|SMILES|LATAM|GOL LINHAS|VOEGOL|AZUL LINHAS|VOEAZUL|AEROPORTO|DUTY FREE|DUFRY|CLICKBUS|BUSER|RODOVIARIA|PASSAGEM|PASSAGENS',
-    'lazer': 'ARENA=|QUADRA=|STEAM=|STEAMGAMES|PLAYSTATION|XBOX|NINTENDO|BETANO|BET365',
-    'educacao': 'ESCOLA|COLEGIO|EDUCAC|ENSINO|FACULDADE|UNIVERSIDADE|CURSO|MENSALIDADE ESCOLAR|MATRICULA|CRECHE|BERCARIO|IDIOMAS|KUMON|CNA=|MAPLE BEAR|SCHOOL OF ROCK|WIZARD|CCAA|FISK=|CULTURA INGLESA|OPEN ENGLISH|UDEMY|ALURA|COURSERA|HOTMART|DUOLINGO|ESTACIO|ANHANGUERA|UNOPAR|LIVRARIA|SARAIVA|ESTANTE VIRTUAL|PAPELARIA|KALUNGA',
-    'pets': 'PET SHOP|PETSHOP|PET=|PETS=|PETZ|COBASI|PETLOVE|PETLAND|VETERIN|CLINICA VET|AGROPET|RACAO|RACOES|BANHO E TOSA|DOGHERO',
-    'tarifas': 'TARIFA|TAR PACOTE|PACOTE DE SERVICOS|CESTA DE SERVICOS|ANUIDADE|IOF=|JUROS=|ENCARGOS|MORA=|MULTA=|IPTU|IPVA|DARF|GRU=|SEFAZ|PREFEITURA|MUNICIPIO|RECEITA FEDERAL|RECEITA FED|CONSELHO REGIONAL|SIMPLES NACIONAL|DETRAN|LICENCIAMENTO|CARTORIO|EMOLUMENTOS|CUSTAS',
-    'cuidados': 'SALAO|CABELEIR|BARBEARIA|BARBEIRO|MANICURE|ESMALTERIA|NAIL=|UNHAS|SOBRANCELHA|CILIOS|ESTETICA|DEPILACAO|ESPACO LASER|ESPACOLASER|DEPYL ACTION|FAST ESCOVA|NO VELLO|MAHOGANY|GRANADO|MASSAGEM|SPA=|BELEZA|COSMETIC|PERFUMARIA|BOTICARIO|EUDORA|NATURA=|AVON=|SEPHORA|QUEM DISSE BERENICE|TATUAGEM|TATTOO',
-    'outros': 'SAQUE|DOACAO|VAKINHA|DIZIMO|IGREJA',
-    'transf': 'PAGAMENTO DE FATURA|PAGAMENTO FATURA|PAGTO FATURA|PGTO FATURA|FATURA CARTAO|PAGAMENTO DE CARTAO|PAGAMENTO CARTAO|PAGAMENTO RECEBIDO|DEBITO AUTOMATICO CARTAO|OUROCARD|FATURA XP|BB RENDE FACIL|RENDE FACIL|RESGATE|APLICACAO|APLIC INVEST|RESG INVEST|TESOURO DIRETO|OPERACOES B3|COFRINHO|ITAU BLACK|ITAU UNICLASS|ITAU PERSONNALITE|ITAUCARD|FATURA PERSON|COR COMP|ITAUCOR|CAIXINHA|POUPANCA|RDB=|CDB=|LCI=|LCA=|CORRETORA|XP INVESTIMENTOS|NU INVEST|BRASILPREV|PGBL|VGBL',
-    'rendimentos': 'RENDIMENTO|REND PAGO|JUROS SOBRE CAPITAL|DIVIDENDO|ESTORNO|DEVOLUCAO|DEVOLVIDO|PIX ENVIO DEVOLVIDO|PIX REJEITADO|CASHBACK|REEMBOLSO|DEV PIX|COR JURS|BRADESCO SAUDE|SULAMERICA SAUDE|PORTO SEGURO SAUDE|RESTITUICAO|NOTA FISCAL PAULISTA',
-    'salario': 'SALARIO|PRO LABORE|PROVENTOS|FOLHA DE PAGAMENTO|REMUNERACAO|ORDENADO|ADIANTAMENTO SALARIAL|PLR=|APOSENTADORIA|BENEFICIO INSS'
-  };
-  const REGRAS_PADRAO = Object.entries(REGRAS_POR_CAT)
-    .flatMap(([alvo, lista]) => lista.split('|').map(t => {
-      const [catId, subId = ''] = alvo.split(':');
-      const inteira = t.endsWith('=');
-      return { texto: inteira ? t.slice(0, -1) : t, inteira, catId: catId === '-' ? '' : catId, subId };
-    }))
-    .sort((a, b) => b.texto.length - a.texto.length);
-  // Testada depois de todas as outras: Pix enviado para uma pessoa vai para "Pix e transferências".
-  // Para empresa (consultório, condomínio, loja) não vale: fica para a sugestão ✦ ou para ela escolher.
-  const REGRAS_GENERICAS = ['PIX ENVIADO', 'PIX ENVIO', 'PIX TRANSF', 'TRANSFERENCIA ENVIADA PELO PIX', 'TRANSF PIX']
-    .map(texto => ({ texto, inteira: false, catId: 'pix', subId: '', sinal: -1, pessoa: true }));
-  const RE_EMPRESA = new RegExp(' (' + [
-    'LTDA', 'S A', 'SA', 'ME', 'EPP', 'EIRELI', 'CIA', 'COM', 'COM BR', 'COMERCIO', 'COMERCIAL', 'SERVICOS?',
-    'DISTRIBUI\\w*', 'AGENCIA', 'INSTITUICAO', 'INSTITUTO', 'ASSOCIACAO', 'CONDOMINIO', 'EMPREEND\\w*', 'INDUSTRIA',
-    'CONSULTORIO', 'CLINICA', 'LOJAS?', 'PAGAMENTOS', 'TECNOLOGIA', 'BANCO', 'COOPERAT\\w*', 'FUNDACAO', 'SOLUCOES',
-    'PARTICIPACOES', 'GRUPO', 'ATACADO', 'CENTRO', 'STUDIO', 'ESTUDIO', 'ACADEMIA', 'ESCOLA', 'COLEGIO', 'IGREJA',
-    'PREFEITURA', 'SEGUROS', 'ADMINISTRADORA', 'ENERGIA', 'SANEAMENTO', 'TELECOM\\w*', 'INTERNET', 'CONSTRU\\w*',
-    'IMOVEIS', 'EDITORA', 'FARMACIA', 'DROGARIA', 'RESTAURANTE', 'EDUCAC\\w*', 'SAUDE', 'DIGITAL', 'BRASIL',
-    'EMPRESA', 'INFORMATICA', 'TECIDOS', 'MATERIA\\w*', 'VEICULOS', 'CONTAB\\w*', 'ADVOCACIA', 'ADVOGADOS', 'ENGENHARIA',
-    'ARQUITETURA', 'TRANSPORTES?', 'TURISMO', 'EVENTOS', 'MODAS', 'CALCADOS', 'ALIMENTOS', 'BEBIDAS', 'PRODUTOS', 'ARTIGOS',
-    'PRESENTES', 'PAPELARIA', 'ESPORTES?', 'MARKETPLACE', 'PAGTO', 'NEGOCIOS', 'COSMETICOS'
-  ].join('|') + ') ');
-  const RE_CNPJ = /\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/;
-
-  const CATS_PADRAO = [
-    {
-      id: 'alimentacao', nome: 'Alimentação', tipo: 'gasto', cor: '#0f5257',
-      subs: [
-        { id: 'mercado', nome: 'Supermercado' },
-        { id: 'restaurante', nome: 'Restaurante & Café' },
-        { id: 'delivery', nome: 'Delivery' }
-      ]
-    },
-    {
-      id: 'moradia', nome: 'Moradia', tipo: 'gasto', cor: '#2a9d8f',
-      subs: [
-        { id: 'aluguel', nome: 'Aluguel & Condomínio' },
-        { id: 'energia', nome: 'Energia' },
-        { id: 'agua', nome: 'Água & Gás' },
-        { id: 'internet', nome: 'Internet & Celular' }
-      ]
-    },
-    {
-      id: 'transporte', nome: 'Transporte', tipo: 'gasto', cor: '#3d7ea6',
-      subs: [
-        { id: 'combustivel', nome: 'Combustível' },
-        { id: 'app', nome: 'Uber & Táxi' },
-        { id: 'pedagio', nome: 'Pedágio & Estacionamento' },
-        { id: 'manutencao', nome: 'Manutenção & Seguro' }
-      ]
-    },
-    {
-      id: 'saude', nome: 'Saúde & Bem-estar', tipo: 'gasto', cor: '#2e9e66',
-      subs: [
-        { id: 'farmacia', nome: 'Farmácia' },
-        { id: 'plano', nome: 'Plano & Consultas' },
-        { id: 'academia', nome: 'Academia & Esportes' }
-      ]
-    },
-    {
-      id: 'lazer', nome: 'Lazer & Viagens', tipo: 'gasto', cor: '#e08e45',
-      subs: [
-        { id: 'viagens', nome: 'Viagens' },
-        { id: 'passeios', nome: 'Shows & Passeios' }
-      ]
-    },
-    {
-      id: 'compras', nome: 'Compras', tipo: 'gasto', cor: '#8e6c8a',
-      subs: [
-        { id: 'online', nome: 'Compras Online' },
-        { id: 'vestuario', nome: 'Roupas & Calçados' },
-        { id: 'casa', nome: 'Casa & Eletrônicos' }
-      ]
-    },
-    {
-      id: 'assinaturas', nome: 'Assinaturas', tipo: 'gasto', cor: '#5c768d',
-      subs: [
-        { id: 'streaming', nome: 'Streaming' },
-        { id: 'software', nome: 'Apps & Nuvem' }
-      ]
-    },
-    { id: 'educacao', nome: 'Educação', tipo: 'gasto', cor: '#4f6fb3', subs: [] },
-    { id: 'cuidados', nome: 'Cuidados pessoais', tipo: 'gasto', cor: '#c46b8f', subs: [] },
-    { id: 'pets', nome: 'Pets', tipo: 'gasto', cor: '#b08a4f', subs: [] },
-    { id: 'tarifas', nome: 'Tarifas & impostos', tipo: 'gasto', cor: '#9a6b4f', subs: [] },
-    { id: 'pix', nome: 'Pix e transferências', tipo: 'gasto', cor: '#6d8a96', subs: [] },
-    {
-      id: 'seguros', nome: 'Seguros', tipo: 'gasto', cor: '#6b7fa8',
-      subs: [
-        { id: 'vida', nome: 'Vida' },
-        { id: 'residencial', nome: 'Residencial' },
-        { id: 'carro', nome: 'Carro' }
-      ]
-    },
-    { id: 'outros', nome: 'Outros gastos', tipo: 'gasto', cor: '#8b9999', subs: [] },
-    { id: 'salario', nome: 'Salário & Receitas', tipo: 'receita', cor: '#1e824c', subs: [] },
-    { id: 'rendimentos', nome: 'Rendimentos & Extras', tipo: 'receita', cor: '#3ca370', subs: [] },
-    { id: 'pensao', nome: 'Pensão', tipo: 'receita', cor: '#2f9e8f', subs: [] },
-    { id: 'transf', nome: 'Transferência / Fatura', tipo: 'mov', cor: '#7f8c8d', subs: [] }
-  ];
 
   const state = {
     db: null,
@@ -199,105 +46,6 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-
-  const fmtBRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-  const fmtBRL0 = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
-  const fmtMes = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const fmtMesCurto = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' });
-
-  function moed(v, zero = false) {
-    const n = Number(v) || 0;
-    return (zero ? fmtBRL0 : fmtBRL).format(n);
-  }
-
-  function esc(s) {
-    return String(s ?? '').replace(/[&<>"']/g, c => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-  }
-
-  function uid(prefix = 'id') {
-    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  }
-
-  function mesAtualStr() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  }
-
-  function hojeStr() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-
-  function addMes(ym, delta) {
-    const [y, m] = ym.split('-').map(Number);
-    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-  }
-
-  function labelMes(ym) {
-    const [y, m] = ym.split('-').map(Number);
-    return fmtMes.format(new Date(Date.UTC(y, m - 1, 1))).replace(' de ', ' ');
-  }
-
-  function labelMesCurto(ym) {
-    const [y, m] = ym.split('-').map(Number);
-    return fmtMesCurto.format(new Date(Date.UTC(y, m - 1, 1))).replace('.', '');
-  }
-
-  function norm(s) {
-    return String(s || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toUpperCase()
-      .replace(/[^A-Z0-9\s*]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  // Campos de valor são texto com teclado numérico (type="number" recusa a vírgula quando o celular está
-  // em inglês). Mostram "1234,56" e são lidos por parseValor, que aceita vírgula ou ponto.
-  const campoValor = v => (Number.isFinite(Number(v)) ? Number(v).toFixed(2).replace('.', ',') : '');
-
-  function parseValor(raw) {
-    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
-    let s = String(raw || '').trim().replace(/[R$\s]/g, '');
-    if (!s) return NaN;
-    const negParen = /^\(.*\)$/.test(s);
-    if (negParen) s = s.slice(1, -1);
-    const hasComma = s.includes(',');
-    const hasDot = s.includes('.');
-    if (hasComma && hasDot) {
-      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
-        s = s.replace(/\./g, '').replace(',', '.');
-      } else {
-        s = s.replace(/,/g, '');
-      }
-    } else if (hasComma) {
-      s = s.replace(',', '.');
-    }
-    const n = parseFloat(s);
-    if (!Number.isFinite(n)) return NaN;
-    return negParen ? -Math.abs(n) : n;
-  }
-
-  function parseData(raw) {
-    const s = String(raw || '').trim();
-    if (!s) return null;
-    let m = s.match(/^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/);
-    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
-    if (m) {
-      const y = m[3].length === 2 ? `20${m[3]}` : m[3];
-      return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    }
-    return null;
-  }
-
-  function round2(n) {
-    return Math.round((Number(n) || 0) * 100) / 100;
-  }
 
   let toastTimer = null;
   /** Aviso rápido no rodapé; com acao ({ texto, fn }), mostra um botão (ex.: Desfazer) e fica mais tempo. */
@@ -427,8 +175,6 @@
     state.fixasOcultas = fixasOcultas || [];
     state.lancamentos = lancs || [];
     await migrar();
-    await garantirPensao();
-    await garantirSeguros();
     treinarIA();
 
     const mudados = new Set(conciliarTransferencias());
@@ -477,40 +223,22 @@
   }
 
   /* ========================================================================
-     Migração de dados de versões anteriores (roda uma vez por aparelho)
+     Migrações numeradas (DECISOES.md, item 23)
+     Cada mudança no formato dos dados é um passo com número, que roda uma vez, em ordem.
+     O número do último passo feito fica em kv 'migracao' e vai junto na cópia de segurança:
+     uma cópia antiga restaurada passa pelos passos que faltam, e só por eles.
+     Passo novo: acrescente no fim da lista, nunca mude o número de um que já existe.
      ======================================================================== */
-  const MIGRACAO = 2;
 
-  // Arquivos que dizem ser windows-1252 mas vêm em UTF-8 (o OFX da XP) ficavam com "automÃ¡tico".
-  const BYTE_1252 = (() => {
-    const dec = new TextDecoder('windows-1252');
-    const m = new Map();
-    for (let b = 0; b < 256; b++) m.set(dec.decode(Uint8Array.of(b)), b);
-    return m;
-  })();
-  function consertarAcentos(s) {
-    if (!/[ÃÂ][\u0080-ÿ‘-›€ŒœŠšŸŽžƒˆ˜]/.test(s)) return s;
-    try {
-      const bytes = Uint8Array.from([...s].map(ch => {
-        if (!BYTE_1252.has(ch)) throw new Error('fora do 1252');
-        return BYTE_1252.get(ch);
-      }));
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      return s;
-    }
-  }
-
-  async function migrar() {
-    if (state.exemplo || (await kvGet('migracao', 0)) >= MIGRACAO) return;
-
+  /** Passos 1 e 2 (1.8): categorias novas, acentos do OFX da XP, origem da categoria, saldos por data. */
+  async function migrarCategoriasEAcentos() {
     // Categorias que a versão 1.7 não tinha (Educação, Pets, Tarifas, Cuidados pessoais, Pix)
     for (const c of CATS_PADRAO) {
       if (getCat(c.id)) continue;
+      if (c.id === 'pensao' || c.id === 'seguros') continue; // têm passo próprio (3 e 4)
       const iOutros = state.categorias.findIndex(x => x.id === 'outros');
       state.categorias.splice(iOutros >= 0 ? iOutros : state.categorias.length, 0, JSON.parse(JSON.stringify(c)));
     }
-
     for (const tx of state.lancamentos) {
       tx.desc = limparDescricao(consertarAcentos(tx.desc));
       // Não dá para saber quais categorias ela escolheu e quais o app chutou: ela decide no aviso do painel.
@@ -521,38 +249,96 @@
         c.saldos = { ...(c.saldos || {}), [c.saldoExtratoData]: c.saldoExtrato };
       }
     }
-
-    await kvSet('categorias', state.categorias);
-    await kvSet('contas', state.contas);
-    await dbPutLanc(state.lancamentos);
-    await kvSet('migracao', MIGRACAO);
+    return { categorias: true, contas: true, lancamentos: state.lancamentos };
   }
 
-  /** Categoria "Seguros" (2.7.0): entra uma vez, antes de "Outros gastos"; se ela apagar, não volta. */
-  async function garantirSeguros() {
-    if (state.exemplo || (await kvGet('cat-seguros', false))) return;
-    if (!getCat('seguros') && !state.categorias.some(c => /^SEGUROS?$/.test(norm(c.nome)))) {
-      const c = JSON.parse(JSON.stringify(CATS_PADRAO.find(x => x.id === 'seguros')));
-      const iOut = state.categorias.findIndex(x => x.id === 'outros');
-      state.categorias.splice(iOut >= 0 ? iOut : state.categorias.length, 0, c);
-      await kvSet('categorias', state.categorias);
-    }
-    await kvSet('cat-seguros', true);
-  }
-
-  /** Categoria de entrada "Pensão" (2.6.2): entra uma vez em quem já usa o app; se ela apagar, não volta. */
-  async function garantirPensao() {
-    if (state.exemplo || (await kvGet('cat-pensao', false))) return;
+  /** Passo 3 (2.6.2): categoria de entrada "Pensão". Entra uma vez; se ela apagar, não volta. */
+  function migrarPensao() {
     const jaTem = getCat('pensao') || state.categorias.some(c => c.tipo === 'receita' && /PENS[AÃ]O/.test(norm(c.nome)));
-    if (!jaTem) {
-      const c = JSON.parse(JSON.stringify(CATS_PADRAO.find(x => x.id === 'pensao')));
-      const iRend = state.categorias.findIndex(x => x.id === 'rendimentos');
-      const iRec = state.categorias.map(x => x.tipo).lastIndexOf('receita');
-      const i = iRend >= 0 ? iRend + 1 : iRec >= 0 ? iRec + 1 : state.categorias.length;
-      state.categorias.splice(i, 0, c);
-      await kvSet('categorias', state.categorias);
+    if (jaTem) return {};
+    const c = JSON.parse(JSON.stringify(CATS_PADRAO.find(x => x.id === 'pensao')));
+    const iRend = state.categorias.findIndex(x => x.id === 'rendimentos');
+    const iRec = state.categorias.map(x => x.tipo).lastIndexOf('receita');
+    const i = iRend >= 0 ? iRend + 1 : iRec >= 0 ? iRec + 1 : state.categorias.length;
+    state.categorias.splice(i, 0, c);
+    return { categorias: true };
+  }
+
+  /** Passo 4 (2.7.0): categoria "Seguros", antes de "Outros gastos". Entra uma vez; se ela apagar, não volta. */
+  function migrarSeguros() {
+    if (getCat('seguros') || state.categorias.some(c => /^SEGUROS?$/.test(norm(c.nome)))) return {};
+    const c = JSON.parse(JSON.stringify(CATS_PADRAO.find(x => x.id === 'seguros')));
+    const iOut = state.categorias.findIndex(x => x.id === 'outros');
+    state.categorias.splice(iOut >= 0 ? iOut : state.categorias.length, 0, c);
+    return { categorias: true };
+  }
+
+  /** Passo 5 (2.11.0): valores com 2 casas exatas (uma conta antiga podia guardar 165.39999999). */
+  function migrarCentavos() {
+    const mudados = [];
+    const exato = v => Number.isFinite(Number(v)) && cent(v) / 100 === Number(v);
+    for (const tx of state.lancamentos) {
+      let mudou = false;
+      for (const k of ['valor', 'abatido', 'usadoAbate', 'vaqValor', 'rateioEsperado']) {
+        if (tx[k] == null || tx[k] === '' || exato(tx[k])) continue;
+        tx[k] = round2(tx[k]);
+        mudou = true;
+      }
+      if (mudou) mudados.push(tx);
     }
-    await kvSet('cat-pensao', true);
+    let contas = false;
+    for (const c of state.contas) {
+      for (const k of ['saldoInicial', 'saldoExtrato']) {
+        if (typeof c[k] === 'number' && !exato(c[k])) { c[k] = round2(c[k]); contas = true; }
+      }
+    }
+    return { contas, lancamentos: mudados };
+  }
+
+  /*
+   * A lista. "legado" diz como o passo era marcado antes da 2.11 (para não rodar de novo num aparelho
+   * que já tinha feito). Na cópia restaurada o legado não vale: quem diz o que falta é o número da cópia.
+   */
+  const MIGRACOES = [
+    { n: 1, nome: 'categorias novas e acentos', fn: async () => ({}) },
+    { n: 2, nome: 'origem da categoria e saldos por data', fn: migrarCategoriasEAcentos },
+    { n: 3, nome: 'categoria Pensão', fn: migrarPensao, legado: 'cat-pensao' },
+    { n: 4, nome: 'categoria Seguros', fn: migrarSeguros, legado: 'cat-seguros' },
+    { n: 5, nome: 'valores em centavos exatos', fn: migrarCentavos }
+  ];
+  const MIGRACAO = MIGRACOES[MIGRACOES.length - 1].n;
+
+  /** Número de dados de uma cópia de segurança feita antes da 2.11 (que não guardava o número). */
+  function migracaoDaCopia(data) {
+    if (Number.isInteger(data.migracao)) return data.migracao;
+    if (data.lancamentos.some(tx => tx.catId && !tx.catOrigem)) return 0;
+    const v = String(data.versao || '0').split('.').map(Number);
+    const desde = (a, b, c) => v[0] > a || (v[0] === a && (v[1] > b || (v[1] === b && (v[2] || 0) >= c)));
+    return desde(2, 7, 0) ? 4 : desde(2, 6, 2) ? 3 : 2;
+  }
+
+  /**
+   * Roda os passos que faltam, em ordem, e grava o número depois de cada um (se fechar o app no meio,
+   * continua de onde parou). Com daCopia, o número vem da cópia restaurada e o legado é ignorado.
+   */
+  async function migrar({ daCopia = null } = {}) {
+    if (state.exemplo) return [];
+    let feito = daCopia != null ? daCopia : await kvGet('migracao', 0);
+    const rodados = [];
+    for (const m of MIGRACOES) {
+      if (m.n <= feito) continue;
+      const jaFeito = daCopia == null && m.legado && (await kvGet(m.legado, false));
+      if (!jaFeito) {
+        const r = (await m.fn()) || {};
+        if (r.categorias) await kvSet('categorias', state.categorias);
+        if (r.contas) await kvSet('contas', state.contas);
+        if (r.lancamentos && r.lancamentos.length) await dbPutLanc(r.lancamentos);
+        rodados.push(m.n);
+      }
+      feito = m.n;
+      await kvSet('migracao', feito);
+    }
+    return rodados;
   }
 
   /** Apaga as categorias de origem desconhecida e reaplica só as regras. */
@@ -836,26 +622,27 @@
       const cartao = ehCartao(tx.contaId);
 
       if (!cartao) {
+        const v = cent(tx.valor);
         if (tx.estornoDe) {
-          r.saiu -= tx.valor;
+          r.saiu -= v;
         } else if (mov && !ehPagamentoFatura(tx)) {
-          r.movLiq += tx.valor;
+          r.movLiq += v;
         } else if (tx.valor > 0) {
-          r.entrou += tx.valor;
+          r.entrou += v;
           // Rendimento automático diário (centavos) não é "uma entrada" para quem lê o painel.
-          if (tx.catId === 'rendimentos' && /RENDIMENTO|REND PAGO/.test(norm(tx.desc))) r.rendimentos += tx.valor;
+          if (tx.catId === 'rendimentos' && /RENDIMENTO|REND PAGO/.test(norm(tx.desc))) r.rendimentos += v;
           else r.qtdEntrou++;
         } else {
-          r.saiu -= tx.valor;
+          r.saiu -= v;
           r.qtdSaiu++;
-          if (ehPagamentoFatura(tx)) r.fatura -= tx.valor;
+          if (ehPagamentoFatura(tx)) r.fatura -= v;
         }
       } else if (ehGasto(tx)) {
-        r.compCartao -= tx.valor;
+        r.compCartao -= cent(tx.valor);
       }
 
       if (ehGasto(tx)) {
-        const liq = valorLiquidoGasto(tx);
+        const liq = cent(valorLiquidoGasto(tx));
         const cid = cat ? cat.id : '__sem';
         if (!cat) r.semCat++;
         r.gastos += liq;
@@ -864,10 +651,11 @@
       }
     }
 
-    for (const k of ['entrou', 'saiu', 'rendimentos', 'fatura', 'movLiq', 'compCartao', 'gastos']) r[k] = round2(r[k]);
-    for (const k of Object.keys(r.porCat)) r.porCat[k] = round2(r.porCat[k]);
-    for (const k of Object.keys(r.porSub)) r.porSub[k] = round2(r.porSub[k]);
-    r.sobra = round2(r.entrou - r.saiu);
+    // Somou em centavos; volta para reais
+    for (const k of ['entrou', 'saiu', 'rendimentos', 'fatura', 'movLiq', 'compCartao', 'gastos']) r[k] /= 100;
+    for (const k of Object.keys(r.porCat)) r.porCat[k] /= 100;
+    for (const k of Object.keys(r.porSub)) r.porSub[k] /= 100;
+    r.sobra = (cent(r.entrou) - cent(r.saiu)) / 100;
     return r;
   }
 
@@ -887,7 +675,7 @@
   function somaConta(contaId, ate = '9999-12-31') {
     return state.lancamentos
       .filter(tx => tx.contaId === contaId && tx.data <= ate)
-      .reduce((acc, tx) => acc + (Number(tx.valor) || 0), 0);
+      .reduce((acc, tx) => acc + cent(tx.valor), 0) / 100;
   }
 
   const saldoEm = (conta, data) => round2((Number(conta.saldoInicial) || 0) + somaConta(conta.id, data));
@@ -1244,7 +1032,7 @@
 
   /* ---------- Saldo das contas: o box do topo, as tabelas mês a mês e o gráfico usam as mesmas contas ---------- */
   const contasBanco = () => state.contas.filter(c => c.tipo !== 'cartao');
-  const saldoTotalEm = data => round2(contasBanco().reduce((acc, c) => acc + saldoEm(c, data), 0));
+  const saldoTotalEm = data => somaR(contasBanco(), c => saldoEm(c, data));
   const ateNoMes = m => (m === mesAtualStr() ? hojeStr() : fimDoMes(m));
   const dataBR = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
   const semRS = v => moed(v).replace(/R\$\s?/, '');
@@ -1263,8 +1051,8 @@
       return {
         m,
         ini: saldoEm(conta, vespera(m)),
-        ent: round2(doM.filter(tx => tx.valor > 0).reduce((acc, tx) => acc + tx.valor, 0)),
-        sai: round2(doM.filter(tx => tx.valor < 0).reduce((acc, tx) => acc - tx.valor, 0)),
+        ent: somaR(doM.filter(tx => tx.valor > 0), tx => tx.valor),
+        sai: -somaR(doM.filter(tx => tx.valor < 0), tx => tx.valor),
         fim: saldoEm(conta, ateNoMes(m)),
         ext,
         confere: Boolean(ext) && Math.abs(saldoEm(conta, ext.data) - ext.valor) < 0.01
@@ -1354,7 +1142,7 @@
    */
   function faturaDoCartao(c, ym) {
     const doCartao = state.lancamentos.filter(tx => tx.contaId === c.id && (!ehMov(tx) || tx.estornoDe));
-    const total = lista => round2(lista.reduce((acc, tx) => acc - tx.valor, 0));
+    const total = lista => -somaR(lista, tx => tx.valor);
     const nomeMes = v => labelMes(v.slice(0, 7)).split(' ')[0].toLowerCase();
     const vencs = [...new Set(doCartao.map(tx => tx.fatura).filter(Boolean))].filter(v => v <= fimDoMes(addMes(ym, 1))).sort();
 
@@ -1417,9 +1205,7 @@
       el.hidden = true;
       return;
     }
-    const totalFalta = pendentes.reduce((acc, tx) =>
-      acc + (Number(tx.rateioEsperado) - (Number(tx.abatido) || 0)), 0
-    );
+    const totalFalta = somaR(pendentes, tx => Number(tx.rateioEsperado) - (Number(tx.abatido) || 0));
     el.hidden = false;
     el.innerHTML = `
       <div class="card-h">
@@ -1454,7 +1240,7 @@
       return;
     }
     el.hidden = false;
-    const tot = futuros.reduce((acc, f) => acc + f.valor, 0);
+    const tot = somaR(futuros, f => f.valor);
     el.innerHTML = `
       <div class="card-h">
         <h2>Próximos lançamentos e parcelas</h2>
@@ -1481,7 +1267,7 @@
     const m = a.length >> 1;
     return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
   };
-  const somaValores = lista => round2(lista.reduce((acc, tx) => acc + tx.valor, 0));
+  const somaValores = lista => somaR(lista, tx => tx.valor);
 
   /**
    * Quanto deve haver nas contas no fim do mês atual, se ele seguir como os anteriores:
@@ -1560,17 +1346,17 @@
       const corte = diaDe(fimDoMes(m)) - diasRest;
       const l = state.lancamentos.filter(tx => conta(tx) && tx.data.startsWith(m) && diaDe(tx.data) > corte && !fixasChaves.has(chave(tx)));
       return {
-        ent: round2(l.filter(tx => tx.valor > 0).reduce((a, tx) => a + tx.valor, 0)),
-        sai: round2(l.filter(tx => tx.valor < 0).reduce((a, tx) => a + valorLiquidoGasto(tx), 0))
+        ent: somaR(l.filter(tx => tx.valor > 0), tx => tx.valor),
+        sai: somaR(l.filter(tx => tx.valor < 0), valorLiquidoGasto)
       };
     });
     const diaADia = round2(mediana(cenarios.map(c => c.sai)));
     const ents = cenarios.map(c => c.ent);
 
     const saldoHoje = saldoTotalEm(hoje);
-    const entra = round2(contam.filter(f => f.valor > 0).reduce((a, f) => a + f.valor, 0));
-    const sai = round2(-contam.filter(f => f.valor < 0).reduce((a, f) => a + f.valor, 0));
-    const fatura = round2(faturas.reduce((a, f) => a + f.valor, 0));
+    const entra = somaR(contam.filter(f => f.valor > 0), f => f.valor);
+    const sai = -somaR(contam.filter(f => f.valor < 0), f => f.valor);
+    const fatura = somaR(faturas, f => f.valor);
     const previsto = round2(saldoHoje + entra - sai - fatura - diaADia);
     const comEntradas = { min: round2(previsto + Math.min(...ents)), max: round2(previsto + Math.max(...ents)) };
 
@@ -1703,11 +1489,11 @@
   function resumoOrcamentoHtml(res, comLink) {
     const lims = Object.entries(state.orcamentos).filter(([cid, v]) => Number(v) > 0 && getCat(cid));
     if (!lims.length) return '';
-    const total = lims.reduce((a, [, v]) => a + Number(v), 0);
-    const usado = lims.reduce((a, [cid]) => a + (res.porCat[cid] || 0), 0);
+    const total = somaR(lims, ([, v]) => v);
+    const usado = somaR(lims, ([cid]) => res.porCat[cid] || 0);
     const estouradas = lims.filter(([cid, v]) => (res.porCat[cid] || 0) > Number(v));
-    const passou = estouradas.reduce((a, [cid, v]) => a + (res.porCat[cid] || 0) - Number(v), 0);
-    const sobra = lims.reduce((a, [cid, v]) => a + Math.max(0, Number(v) - (res.porCat[cid] || 0)), 0);
+    const passou = somaR(estouradas, ([cid, v]) => (res.porCat[cid] || 0) - Number(v));
+    const sobra = somaR(lims, ([cid, v]) => Math.max(0, Number(v) - (res.porCat[cid] || 0)));
     const pct = Math.round((usado / total) * 100);
     let pctMes = null;
     if (state.mes === mesAtualStr()) {
@@ -1770,8 +1556,8 @@
       const dela = doMes.filter(tx => tx.pessoas.includes(p.id));
       if (!dela.length) return '';
       const f = tx => fracaoPessoa(tx, p.id);
-      const entrou = round2(dela.filter(tx => tx.valor > 0).reduce((a, tx) => a + valorLiquidoEntrada(tx) * f(tx), 0));
-      const gastou = round2(dela.filter(tx => tx.valor < 0).reduce((a, tx) => a + valorLiquidoGasto(tx) * f(tx), 0));
+      const entrou = somaR(dela.filter(tx => tx.valor > 0), tx => valorLiquidoEntrada(tx) * f(tx));
+      const gastou = somaR(dela.filter(tx => tx.valor < 0), tx => valorLiquidoGasto(tx) * f(tx));
       const porCat = {};
       for (const tx of dela) if (tx.valor < 0) porCat[tx.catId || ''] = (porCat[tx.catId || ''] || 0) + valorLiquidoGasto(tx) * f(tx);
       const cats = Object.entries(porCat).sort((a, b) => b[1] - a[1]).slice(0, 4);
@@ -1836,7 +1622,7 @@
       el.innerHTML = `<p class="cd-tt">Para onde foi</p><p class="cd-lb">Nenhum gasto neste mês.</p>`;
       return;
     }
-    const tot = itens.reduce((a, [, v]) => a + v, 0);
+    const tot = somaR(itens, ([, v]) => v);
     const maior = itens[0][1];
     state.catsAbertas = state.catsAbertas || new Set();
     // Sem subcategorias, ao abrir mostra os maiores lançamentos do mês daquela categoria
@@ -2057,12 +1843,8 @@
       })
       .sort((a, b) => (b.data || '').localeCompare(a.data || '') || String(b.id).localeCompare(String(a.id)));
 
-    const totEnt = filtrados
-      .filter(ehEntrada)
-      .reduce((a, b) => a + valorNoTotal(b), 0);
-    const totSai = filtrados
-      .filter(ehGasto)
-      .reduce((a, b) => a + valorNoTotal(b), 0);
+    const totEnt = somaR(filtrados.filter(ehEntrada), valorNoTotal);
+    const totSai = somaR(filtrados.filter(ehGasto), valorNoTotal);
     $('#lancResumo').innerHTML = `<span>${filtrados.length} ${filtrados.length === 1 ? 'lançamento' : 'lançamentos'}</span>
       <span class="pl pl-e num">+${moed(totEnt, true)}</span><span class="pl pl-s num">−${moed(totSai, true)}</span>`;
 
@@ -2192,151 +1974,6 @@
      Importação OFX e CSV
      ======================================================================== */
   /** UTF-8 se o arquivo for UTF-8 válido; senão windows-1252 (não confia no CHARSET do cabeçalho). */
-  async function lerArquivoTexto(file) {
-    const buf = await file.arrayBuffer();
-    let txt;
-    try {
-      txt = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    } catch {
-      txt = new TextDecoder('windows-1252').decode(buf);
-    }
-    return txt.replace(/^﻿/, '');
-  }
-
-  // No OFX do BB, NAME é o tipo ("Compra com Cartão") e MEMO a loja ou pessoa, com data, hora e CPF/CNPJ na frente.
-  const RE_TIPO_BANCO = /^(COMPRA COM CARTAO|COMPRA NO DEBITO|PIX ENVIADO|PIX RECEBIDO|PIX|PAGAMENTO DE BOLETO|PAGAMENTO|TED|DOC|TRANSFERENCIA|SAQUE|DEPOSITO)\b/;
-  function limparContraparte(s) {
-    return String(s || '')
-      .replace(/^\s*\d{2}\/\d{2}(\/\d{2,4})?\s+\d{2}:\d{2}\s*/, '')
-      .replace(/^\s*[\d.\/-]{8,}\s+/, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  function limparDescOFX(name, memo) {
-    const n = limparContraparte(name);
-    const m = limparContraparte(memo);
-    if (!n && !m) return 'Lançamento OFX';
-    if (!n) return m;
-    if (!m || norm(n) === norm(m)) return n;
-    return RE_TIPO_BANCO.test(norm(n)) ? `${m} · ${n}` : `${n} · ${m}`;
-  }
-
-  /** Mesma limpeza para descrições salvas por versões anteriores ("Pix - Enviado · 04/09 00:14 50.085.213 NOME"). */
-  function limparDescricao(desc) {
-    const partes = String(desc || '').split(' · ');
-    return partes.length === 2 ? limparDescOFX(partes[0], partes[1]) : (limparContraparte(desc) || desc);
-  }
-
-  function parseOFX(txt, fileName) {
-    const tagVal = (block, tag) => {
-      const m = block.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'));
-      return m ? m[1].trim() : '';
-    };
-
-    const org = tagVal(txt, 'ORG') || fileName.replace(/\.ofx$/i, '');
-    const bankId = tagVal(txt, 'BANKID');
-    const acctId = tagVal(txt, 'ACCTID') || 'principal';
-    const acctType = tagVal(txt, 'ACCTTYPE').toUpperCase();
-    const isCard = acctType === 'CREDITCARD' || /CREDITCARDMSGSRSV1/i.test(txt);
-
-    const ledgerBlock = (txt.match(/<LEDGERBAL>[\s\S]*?<\/LEDGERBAL>/i) || [txt])[0];
-    const balAmtRaw = tagVal(ledgerBlock, 'BALAMT') || tagVal(txt, 'BALAMT');
-    const dtAsofRaw = tagVal(ledgerBlock, 'DTASOF') || tagVal(txt, 'DTASOF');
-    const balAmt = balAmtRaw ? parseValor(balAmtRaw) : NaN;
-    const dtAsof = dtAsofRaw ? parseData(dtAsofRaw) : null;
-
-    const chaveConta = `ofx:${bankId}:${acctId}:${isCard ? 'cc' : 'ck'}`;
-    const nomeConta = isCard
-      ? `Cartão ${org}${acctId !== 'principal' ? ` (${acctId.slice(-4)})` : ''}`
-      : `${org}${acctId !== 'principal' ? ` (${acctId})` : ''}`;
-
-    const blocos = txt.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi) || [];
-    const itens = [];
-
-    for (const b of blocos) {
-      const dt = parseData(tagVal(b, 'DTPOSTED'));
-      let val = parseValor(tagVal(b, 'TRNAMT'));
-      if (!dt || !Number.isFinite(val) || val === 0) continue;
-      val = round2(val);
-
-      const fitid = tagVal(b, 'FITID');
-      const name = tagVal(b, 'NAME');
-      const memo = tagVal(b, 'MEMO');
-      const bruta = limparDescOFX(name, memo);
-      const desc = Number(bankId) === 260 && typeof BolsoPDF !== 'undefined' ? BolsoPDF.limparNubank(bruta) : bruta;
-
-      itens.push({
-        data: dt,
-        desc,
-        descHash: bruta,
-        valor: val,
-        fitid: fitid || '',
-        parcela: ''
-      });
-    }
-
-    return {
-      chaveConta,
-      nomeConta,
-      codBanco: bankId,
-      numeroConta: acctId === 'principal' ? '' : acctId,
-      tipoConta: isCard ? 'cartao' : 'corrente',
-      saldoExtrato: Number.isFinite(balAmt) ? round2(balAmt) : null,
-      saldoExtratoData: dtAsof,
-      itens
-    };
-  }
-
-  function splitCSVLine(line, delim) {
-    const out = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch === delim && !inQuotes) {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  }
-
-  function parseCSVBruto(txt) {
-    const linhas = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (linhas.length < 2) return null;
-
-    const candDelims = [';', ',', '\t'];
-    let delim = ';';
-    let maxCols = 0;
-    for (const d of candDelims) {
-      const cols = splitCSVLine(linhas[0], d).length;
-      if (cols > maxCols) {
-        maxCols = cols;
-        delim = d;
-      }
-    }
-    if (maxCols < 2) return null;
-
-    const rows = linhas.map(l => splitCSVLine(l, delim));
-    const firstRow = rows[0];
-    const hasHeader = firstRow.some(c => /data|date|desc|estab|hist|lanc|valor|amount|parcela/i.test(norm(c)));
-    const headers = hasHeader ? firstRow : firstRow.map((_, idx) => `Coluna ${idx + 1}`);
-    const dataRows = hasHeader ? rows.slice(1) : rows;
-
-    return { headers, rows: dataRows };
-  }
-
   function sugerirNomeContaCSV(fileName) {
     let base = fileName.replace(/\.(csv|txt)$/i, '');
     base = base.replace(/[-_ ]?\d{4}[-_]\d{2}(?:[-_]\d{2})?/g, '');
@@ -2660,7 +2297,7 @@
         desc: it.desc,
         // descrição original do arquivo, quando foi limpa (Nubank): as regras ainda veem o CNPJ de quem recebeu
         ...(it.descHash && it.descHash !== it.desc ? { descHash: it.descHash } : {}),
-        valor: it.valor,
+        valor: round2(it.valor),
         catId: sug ? sug.catId : '',
         subId: sug ? sug.subId : '',
         catOrigem: sug ? 'regra' : '',
@@ -3503,7 +3140,7 @@
               contaId,
               data: dtP,
               desc,
-              valor: valorFinal,
+              valor: round2(valorFinal),
               catId,
               subId,
               catOrigem: 'usuario',
@@ -3521,7 +3158,7 @@
           if ((tx.catId || '') !== catId || (tx.subId || '') !== subId) tx.catOrigem = 'usuario';
           if (!importado) {
             tx.data = data;
-            tx.valor = valorFinal;
+            tx.valor = round2(valorFinal);
             tx.contaId = contaId;
           }
           tx.desc = desc;
@@ -3665,7 +3302,7 @@
       const dg = diaNum(g);
       const es = livres.filter(e => diaNum(e) >= dg - P.diasAntes && diaNum(e) <= dg + P.diasDepois && e.valor <= v * P.maxPorPessoa);
       const quem = new Set(es.map(chaveRemetente));
-      const soma = es.reduce((a, e) => a + e.valor, 0);
+      const soma = somaR(es, e => e.valor);
       if (quem.size < P.minPessoas || soma < v * P.somaMin || soma > v * P.somaMax) continue;
       const mesmoDia = es.filter(e => e.data === g.data).length;
       cands.push({ g, es, soma: round2(soma), pessoas: quem.size, nota: mesmoDia * 10 - Math.abs(soma - v) / v });
@@ -3674,7 +3311,7 @@
       const es = c.es.filter(e => !usadas.has(e.id));
       if (es.length < P.minPessoas) continue;
       es.forEach(e => usadas.add(e.id));
-      novas.push({ tipo: 'nova', g: c.g, es, soma: round2(es.reduce((a, e) => a + e.valor, 0)), pessoas: new Set(es.map(chaveRemetente)).size });
+      novas.push({ tipo: 'nova', g: c.g, es, soma: somaR(es, e => e.valor), pessoas: new Set(es.map(chaveRemetente)).size });
     }
     // quem completa depois
     const atrasadas = [];
@@ -3817,7 +3454,7 @@
       p.n++;
     }
     const lista = Object.values(por).sort((a, b) => a.v - b.v);
-    return { lista, total: round2(lista.reduce((a, p) => a + p.v, 0)), npix: es.length };
+    return { lista, total: somaR(lista, p => p.v), npix: es.length };
   }
   const nomeCurtoLanc = tx => limparPrefixos(tx.desc).split(' · ')[0];
 
@@ -3872,7 +3509,7 @@
         onOpen: () => {
           const soma = () => {
             const sel = $$('[data-vq-e]:checked');
-            const t = sel.reduce((a, i) => a + (state.lancamentos.find(x => x.id === i.dataset.vqE)?.valor || 0), 0);
+            const t = somaR(sel, i => state.lancamentos.find(x => x.id === i.dataset.vqE)?.valor || 0);
             $('#vqSoma').textContent = `${sel.length} Pix · ${moed(round2(t))} · sua parte fica ${moed(Math.max(0, round2(Math.abs(s.g.valor) - t)))}`;
           };
           $$('[data-vq-e]').forEach(i => { i.onchange = soma; });
@@ -4373,10 +4010,12 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  function exportarBackup() {
+  async function exportarBackup() {
+    state.importacoes = await kvGet('importacoes', []);
     const payload = {
       app: 'Bolso',
       versao: VERSAO,
+      migracao: MIGRACAO,
       exportadoEm: new Date().toISOString(),
       contas: state.contas,
       categorias: state.categorias,
@@ -4384,6 +4023,8 @@
       orcamentos: state.orcamentos,
       fixasOcultas: state.fixasOcultas,
       pessoas: state.pessoas,
+      vaquinhasNao: state.vaqNao || [],
+      importacoes: state.importacoes || [],
       lancamentos: state.lancamentos
     };
     // Com a hora no nome: duas cópias no mesmo dia não viram "(1)" e "(2)" difíceis de distinguir no celular
@@ -4423,6 +4064,11 @@
       const avisos = [];
       if (atuais > data.lancamentos.length) avisos.push(`O app tem ${atuais} lançamentos agora e a cópia tem ${data.lancamentos.length}: pode ser uma cópia mais antiga.`);
       if (somem.length) avisos.push(`Estas categorias estão aqui e não estão na cópia (vão sumir): ${somem.slice(0, 6).join(', ')}${somem.length > 6 ? '…' : ''}.`);
+      const daCopia = migracaoDaCopia(data);
+      if (daCopia > MIGRACAO) {
+        toast('Esta cópia é de uma versão mais nova do Bolso. Atualize o app antes de restaurar.');
+        return;
+      }
       if (atuais || somem.length) {
         const confirmou = await new Promise(resolve => {
           let respondeu = false;
@@ -4447,13 +4093,13 @@
       state.pessoas = data.pessoas || [];
       state.fPessoas = [];
       state.lancamentos = data.lancamentos;
+      state.vaqNao = Array.isArray(data.vaquinhasNao) ? data.vaquinhasNao : [];
 
-      // Cópia de versão antiga (categorias sem origem): mesma migração de quando o app atualiza.
-      // Cópia recente não passa por ela (reescreveria descrições que ela pode ter editado).
-      if (state.lancamentos.some(tx => tx.catId && !tx.catOrigem)) {
-        await kvSet('migracao', 0);
-        await migrar();
-      }
+      // Cópia de versão antiga: passa pelos passos de migração que ela ainda não tinha, e só por eles
+      // (uma cópia recente não tem as descrições reescritas de novo).
+      await kvSet('vaquinhas-nao', state.vaqNao);
+      if (Array.isArray(data.importacoes)) await kvSet('importacoes', data.importacoes);
+      await migrar({ daCopia });
       conciliarTransferencias();
       for (const c of state.contas) {
         recalcularSaldoInicialPorExtrato(c);
@@ -4873,7 +4519,7 @@
   // Página de testes (testes/rodar.html): expõe as funções puras e não abre o banco de dados nem a tela.
   if (window.BOLSO_TESTE) {
     window.BolsoTeste = {
-      state, CATS_PADRAO, POLITICA, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
+      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
       somaExata, nomeDaTransf, chaveRemetente
     };

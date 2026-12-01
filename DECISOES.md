@@ -12,7 +12,7 @@ Formato: **decisão** — por quê — onde está / como é garantido.
    — `index.html`: `Content-Security-Policy` com `connect-src 'self'` e `script-src 'self'`; o navegador bloqueia qualquer envio para outro endereço. Bibliotecas ficam em `vendor/`.
 2. **Nada de script dentro do HTML.** O ajuste de tema roda em `tema.js`.
    — A trava acima proíbe scripts embutidos; é ela que impede código injetado de rodar.
-3. **Nomes de lojas e pessoas da usuária nunca vão para o vocabulário público** (`REGRAS_POR_CAT`, `classificador.js`).
+3. **Nomes de lojas e pessoas da usuária nunca vão para o vocabulário público** (`REGRAS_POR_CAT` em `dados-padrao.js`, `classificador.js`).
    — O repositório é público. O que é dela fica nas regras salvas no aparelho.
 4. **Testes usam dados inventados.** Os arquivos de `testes/` não têm lançamentos reais.
 
@@ -39,7 +39,7 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 
 13. **Vaquinha:** 3 ou mais pessoas, cada uma até 40% do gasto, soma entre 30% e 120%, de 3 dias antes a 7 dias depois. Quem manda dinheiro todo mês fica de fora, e **salário e pensão nunca entram**.
     — Pagamentos de pacientes perto do pagamento da contadora viraram uma falsa vaquinha.
-    — Os números ficam em `POLITICA` no topo de `app.js`.
+    — Os números ficam em `POLITICA`, em `dados-padrao.js`.
 14. **Devolução:** mesmo nome e mesmo valor em até 10 dias, ou reembolso exato com centavos por uma pessoa em até 4 Pix.
 15. **Sempre como sugestão, nunca automático.** A usuária confirma; tudo tem "desfazer".
 
@@ -50,6 +50,19 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 17. **Categorias padrão movidas ou apagadas são remapeadas** (`resolverCat`), em vez de recriadas.
 18. **"Limpar dados" pede para salvar uma cópia antes.**
 19. **Desfazer em vez de confirmar:** ações em massa mostram um aviso com "Desfazer" por 8 segundos.
+22. **Dinheiro em centavos:** cada valor fica guardado em reais com 2 casas exatas (`round2` ao importar e ao salvar) e toda soma é feita em centavos inteiros (`cent`, `somaR` em `util.js`).
+    — Somar números quebrados direto dá 0,30000000000000004; somando em centavos, o total bate com o extrato.
+    — Guardar em reais (e não em centavos) mantém as cópias antigas e o formato que o celular da usuária já tem.
+23. **Migrações numeradas:** cada mudança no formato dos dados é um passo com número em `MIGRACOES` (`app.js`), que roda uma vez, em ordem. O número feito fica em kv `migracao` e vai na cópia de segurança.
+    — Antes eram marcas soltas (`cat-pensao`, `cat-seguros`) que ficavam no aparelho: uma cópia antiga restaurada não passava pelos passos que faltavam.
+    — Cópia sem número (antes da 2.11) tem o número deduzido da versão (`migracaoDaCopia`). Cópia de versão mais nova que o app é recusada.
+    — Passo novo vai no fim da lista; nunca renumere um que já existe.
+
+## Arquivos
+
+24. **Separados por assunto, sem ferramenta de build** (o app roda direto do GitHub Pages e offline):
+    `dados-padrao.js` (limites, regras embutidas, categorias iniciais) → `util.js` (dinheiro, datas, texto) → `leitores.js` (OFX e CSV) → `classificador.js` → `extrato-pdf.js` → `app.js` (banco, telas, sugestões).
+    Cada um expõe um objeto (`BolsoPadrao`, `BolsoUtil`, `BolsoLeitor`) e o `app.js` pega o que usa no topo. Arquivo novo entra no `index.html`, no `ATIVOS` do `sw.js` e em `testes/rodar.html`.
 
 ## Publicação
 

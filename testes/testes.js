@@ -146,6 +146,43 @@
   perto('Diferença da Unimed = 47,12', mp[0] ? mp[0].dif : NaN, 47.12);
   igual('Nada no mês anterior', B.mudancasDePreco('2026-07').length, 0);
 
+  /* ---------- Centavos ---------- */
+  secao('Dinheiro em centavos');
+  igual('0,10 + 0,20 = 0,30 exatos', B.somaR([0.1, 0.2]), 0.3);
+  igual('Mil vezes 0,01 = 10,00 exatos', B.somaR(Array(1000).fill(0.01)), 10);
+  igual('Soma de um campo', B.somaR([{ v: 165.4 }, { v: 119.9 }, { v: 0.1 }], x => x.v), 285.4);
+  igual('cent(1,005) arredonda para 101 centavos (não 100)', B.cent(1.005 + 1e-9), 101);
+  zerar();
+  B.state.lancamentos.push(
+    tx('2026-03-01', -0.1, 'TARIFA A', { catId: 'outros' }), tx('2026-03-02', -0.2, 'TARIFA B', { catId: 'outros' }),
+    tx('2026-03-03', 0.7, 'RENDIMENTO', { catId: 'rendimentos' }));
+  const rc = B.resumoMes('2026-03');
+  igual('Resumo: gastos 0,30 exatos', rc.gastos, 0.3);
+  igual('Resumo: sobra 0,40 exatos', rc.sobra, 0.4);
+  zerar();
+  B.state.lancamentos.push(tx('2026-03-01', -165.39999999, 'CONTA ANTIGA', { abatido: 10.000000001 }), tx('2026-03-02', -50, 'CERTA'));
+  B.state.contas[0].saldoInicial = 100.1 + 0.2;
+  const rmc = B.migrarCentavos();
+  igual('Passo 5: valores com sobra de casas ficam com 2 casas', [B.state.lancamentos[0].valor, B.state.lancamentos[0].abatido, B.state.contas[0].saldoInicial], [-165.4, 10, 100.3]);
+  igual('Passo 5: só regrava o lançamento que mudou', rmc.lancamentos.map(t => t.desc), ['CONTA ANTIGA']);
+
+  /* ---------- Migrações ---------- */
+  secao('Migrações numeradas e cópia de segurança');
+  igual('Passos em ordem, sem número repetido', B.MIGRACOES.map(m => m.n), B.MIGRACOES.map((_, i) => i + 1));
+  igual('MIGRACAO é o último passo', B.MIGRACAO, B.MIGRACOES[B.MIGRACOES.length - 1].n);
+  igual('Cópia nova diz o próprio número', B.migracaoDaCopia({ migracao: 5, versao: '2.11.0', lancamentos: [] }), 5);
+  igual('Cópia sem origem da categoria (1.7) volta ao passo 0', B.migracaoDaCopia({ versao: '1.7.0', lancamentos: [{ catId: 'x' }] }), 0);
+  igual('Cópia da 2.5 ainda recebe Pensão e Seguros', B.migracaoDaCopia({ versao: '2.5.3', lancamentos: [] }), 2);
+  igual('Cópia da 2.6.2 já teve Pensão (se ela apagou, não volta)', B.migracaoDaCopia({ versao: '2.6.2', lancamentos: [] }), 3);
+  igual('Cópia da 2.10 já teve Seguros', B.migracaoDaCopia({ versao: '2.10.0', lancamentos: [] }), 4);
+  zerar();
+  B.state.categorias = B.state.categorias.filter(c => c.id !== 'pensao' && c.id !== 'seguros');
+  for (const m of B.MIGRACOES.filter(m => m.n === 3 || m.n === 4)) await m.fn();
+  conferir('Passos 3 e 4 devolvem Pensão e Seguros a quem não tinha', !!B.state.categorias.find(c => c.id === 'pensao') && !!B.state.categorias.find(c => c.id === 'seguros'));
+  const nCats = B.state.categorias.length;
+  for (const m of B.MIGRACOES.filter(m => m.n === 3 || m.n === 4)) await m.fn();
+  igual('Rodar de novo não duplica categoria', B.state.categorias.length, nCats);
+
   /* ---------- Arquivos de exemplo ---------- */
   secao('Leitura de OFX (arquivos em testes/)');
   for (const nome of ['bradesco_conta_sgml_1252.ofx', 'santander_conta_sgml.ofx', 'santander_cartao_xml_utf8.ofx']) {

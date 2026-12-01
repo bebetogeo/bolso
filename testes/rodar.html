@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bolso · testes</title>
+  <style>
+    :root { color-scheme: light dark; --ok: #1e8e3e; --erro: #c5221f; }
+    body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 16px; background: Canvas; color: CanvasText; }
+    h1 { font-size: 1.3rem; margin: 0 0 4px; }
+    #placar { font-weight: 600; margin: 8px 0 16px; }
+    #placar.ok { color: var(--ok); } #placar.erro { color: var(--erro); }
+    h2 { font-size: 1rem; margin: 18px 0 6px; }
+    li { margin: 2px 0; }
+    li.ok::marker { content: '✓  '; color: var(--ok); }
+    li.erro { color: var(--erro); } li.erro::marker { content: '✗  '; }
+    small { opacity: .7; }
+  </style>
+</head>
+<body>
+  <h1>Testes do Bolso</h1>
+  <p><small>Rodam no navegador, com dados inventados. Abra esta página antes de publicar uma versão.</small></p>
+  <p id="placar">Rodando…</p>
+  <div id="saida"></div>
+  <script src="modo-teste.js"></script>
+  <script src="../classificador.js"></script>
+  <script src="../extrato-pdf.js"></script>
+  <script src="../app.js"></script>
+  <script src="testes.js"></script>
+</body>
+</html>

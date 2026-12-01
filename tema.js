@@ -1,0 +1,2 @@
+// Aplica tema e contraste antes da primeira pintura (fica fora do HTML por causa da trava de segurança, CSP)
+try{var t=localStorage.getItem('bolso-tema');if(t==='claro'||t==='escuro')document.documentElement.dataset.theme=t==='claro'?'light':'dark';var k=localStorage.getItem('bolso-contraste')||'auto';if(k==='alto'||(k==='auto'&&matchMedia('(prefers-contrast: more)').matches))document.documentElement.dataset.contraste='alto'}catch(e){}

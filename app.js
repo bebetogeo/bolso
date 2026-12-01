@@ -1,7 +1,29 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.2';
+  const VERSAO = '2.10.0';
+
+  /*
+   * Limites das sugestões automáticas, num lugar só (DECISOES.md, itens 13 e 14).
+   * Mudou um número aqui, anote o motivo lá.
+   */
+  const POLITICA = Object.freeze({
+    vaquinha: Object.freeze({
+      gastoMin: 100,        // R$ mínimos do gasto
+      minPessoas: 3,        // remetentes diferentes
+      maxPorPessoa: 0.4,    // cada Pix até 40% do gasto
+      somaMin: 0.3, somaMax: 1.2,
+      diasAntes: 3, diasDepois: 7,
+      diasCompletar: 30     // quem já mandou pode completar até 30 dias depois
+    }),
+    devolucao: Object.freeze({
+      gastoMin: 20,
+      diasMesmoValor: 10,   // mesmo nome e mesmo valor
+      exatoMin: 50,         // reembolso exato (com centavos) a partir de R$ 50
+      diasAntes: 3, diasDepois: 10,
+      maxPix: 4
+    })
+  });
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -780,6 +802,14 @@
 
   const ehCartao = contaId => getConta(contaId)?.tipo === 'cartao';
   const ehMov = tx => getCat(tx.catId)?.tipo === 'mov';
+  /*
+   * O que conta nos totais (DECISOES.md, item 5). Todas as telas usam estas funções:
+   * gasto = saída que não é movimentação (transferência, fatura, aplicação); entrada = o mesmo para o lado de cá.
+   * O valor que conta já desconta estorno, vaquinha e devolução (abatido / usadoAbate).
+   */
+  const ehGasto = tx => tx.valor < 0 && !ehMov(tx);
+  const ehEntrada = tx => tx.valor > 0 && !ehMov(tx);
+  const valorNoTotal = tx => ehGasto(tx) ? valorLiquidoGasto(tx) : ehEntrada(tx) ? valorLiquidoEntrada(tx) : 0;
   // Pagamento da fatura: inclui os cartões do Itaú, que no extrato aparecem só pelo nome ("ITAU BLACK 3110-3698")
   const RE_FATURA = /FATURA|OUROCARD|CARTAO DE CREDITO|PAGAMENTO (DE )?CARTAO|ITAU BLACK|ITAUCARD|ITAU UNICLASS|ITAU PERSONNALITE/;
   /** Pagamento da fatura do cartão saindo da conta: não é gasto novo, mas é dinheiro que saiu do banco. */
@@ -820,11 +850,11 @@
           r.qtdSaiu++;
           if (ehPagamentoFatura(tx)) r.fatura -= tx.valor;
         }
-      } else if (tx.valor < 0 && !mov) {
+      } else if (ehGasto(tx)) {
         r.compCartao -= tx.valor;
       }
 
-      if (tx.valor < 0 && !mov) {
+      if (ehGasto(tx)) {
         const liq = valorLiquidoGasto(tx);
         const cid = cat ? cat.id : '__sem';
         if (!cat) r.semCat++;
@@ -1092,7 +1122,7 @@
     for (const cc of state.contas.filter(c => c.tipo === 'cartao')) {
       const porMes = new Map();
       for (const tx of state.lancamentos) {
-        if (tx.contaId !== cc.id || !((tx.valor < 0 && !ehMov(tx)) || tx.estornoDe)) continue;
+        if (tx.contaId !== cc.id || !(ehGasto(tx) || tx.estornoDe)) continue;
         const ym = tx.data.slice(0, 7);
         porMes.set(ym, round2((porMes.get(ym) || 0) - tx.valor));
       }
@@ -1136,6 +1166,7 @@
     else if (state.view === 'lancamentos') renderLancamentos();
     else if (state.view === 'orcamento') renderOrcamento();
     else if (state.view === 'ajustes') renderAjustes();
+    else if (state.view === 'importar') renderHistoricoImport();
   }
 
   /* ========================================================================
@@ -1190,7 +1221,10 @@
 
     aviso('#avisoRevisar', res.semCat
       ? `<b>${res.semCat} ${res.semCat === 1 ? 'gasto' : 'gastos'}</b> sem categoria`
-      : '', [{ txt: 'Classificar agora', acao: () => irParaLancamentos({ sem: true }) }]);
+      : '', [
+      { txt: 'Classificar um por um', acao: () => classificarUmPorUm() },
+      { txt: 'Ver lista', acao: () => irParaLancamentos({ sem: true }) }
+    ]);
 
     const meses = mesesDoPainel();
     const cores = coresCategorias(meses);
@@ -1198,6 +1232,7 @@
     renderEntrouSaiu(res);
     renderContasStrip();
     renderPrevisaoCard();
+    renderPrecoCard();
     renderRateioCard();
     renderFuturoCard(parcelasFuturasNoMes(state.mes));
     renderHistoricoCard();
@@ -1610,6 +1645,57 @@
   const nomeDe = desc => String(desc || '').split(' · ')[0];
 
   /**
+   * Conta fixa que mudou de preço: nos dois meses anteriores, uma cobrança por mês com o mesmo valor
+   * (até 1 centavo de diferença); neste mês, uma cobrança diferente (mais de 2% e de R$ 1).
+   * Conta que varia todo mês (luz, água) não dispara: precisa estar parada antes. Parcelas ficam de fora.
+   */
+  function mudancasDePreco(ym) {
+    const meses = [ym, addMes(ym, -1), addMes(ym, -2)];
+    const chave = tx => BolsoIA.textoRegra(tx.desc, 2);
+    const g = new Map();
+    for (const tx of state.lancamentos) {
+      if (!ehGasto(tx) || tx.parcela) continue;
+      const i = meses.indexOf((tx.data || '').slice(0, 7));
+      if (i < 0) continue;
+      const k = chave(tx);
+      if (!k) continue;
+      if (!g.has(k)) g.set(k, [[], [], []]);
+      g.get(k)[i].push(tx);
+    }
+    const out = [];
+    for (const [k, [a, b, c]] of g) {
+      if (a.length !== 1 || b.length !== 1 || c.length !== 1) continue;
+      const agora = -a[0].valor, antes = -b[0].valor, antes2 = -c[0].valor;
+      if (Math.abs(antes - antes2) > 0.01 || antes < 20) continue;
+      const dif = round2(agora - antes);
+      if (Math.abs(dif) <= Math.max(1, antes * 0.02)) continue;
+      out.push({ chave: `${k}|${Math.round(agora * 100)}`, tx: a[0], antes, agora, dif });
+    }
+    return out.sort((x, y) => Math.abs(y.dif) - Math.abs(x.dif));
+  }
+
+  function renderPrecoCard() {
+    const el = $('#cardPreco');
+    if (!el) return;
+    let vistos = [];
+    try { vistos = JSON.parse(localStorage.getItem('bolso-preco-visto') || '[]'); } catch (e) { /* sem armazenamento */ }
+    const lista = mudancasDePreco(state.mes).filter(m => !vistos.includes(m.chave));
+    el.hidden = !lista.length;
+    if (el.hidden) return;
+    el.innerHTML = `<div class="cd-top"><span class="cd-tt">${lista.length === 1 ? 'Uma conta mudou de preço' : `${lista.length} contas mudaram de preço`}</span></div>
+      <span class="cd-lb">igual nos dois meses anteriores, diferente agora</span>
+      ${lista.map(m => `<div class="pv-l"><span>${esc(nomeDe(m.tx.desc))}<small>${moed(m.antes)} → ${moed(m.agora)} · ${esc(labelCat(m.tx.catId))}</small></span>
+        <span class="pv-v num ${m.dif > 0 ? 'neg' : 'pos'}">${m.dif > 0 ? '+' : '−'}${moed(Math.abs(m.dif))} <small>(${m.dif > 0 ? '+' : '−'}${Math.abs(Math.round(m.dif / m.antes * 1000) / 10).toLocaleString('pt-BR')}%)</small>
+        <button type="button" class="lnk pv-x" data-preco-ok="${esc(m.chave)}" title="Já vi" aria-label="Já vi">✕</button></span></div>`).join('')}`;
+    $$('[data-preco-ok]', el).forEach(b => {
+      b.onclick = () => {
+        try { localStorage.setItem('bolso-preco-visto', JSON.stringify([...vistos, b.dataset.precoOk].slice(-200))); } catch (e) { /* sem armazenamento */ }
+        renderPrecoCard();
+      };
+    });
+  }
+
+  /**
    * Resumo do orçamento do mês: total usado, comparado com quanto do mês já passou, e o que importa
    * separado (quanto passou nas categorias estouradas e quanto ainda dá para gastar nas outras),
    * em vez de um "restam" líquido que esconde as categorias que estouraram.
@@ -1716,7 +1802,7 @@
   function renderMaioresCard() {
     const el = $('#cardMaiores');
     const gastos = lancamentosDoMes(state.mes)
-      .filter(tx => tx.valor < 0 && !ehMov(tx) && valorLiquidoGasto(tx) > 0)
+      .filter(tx => ehGasto(tx) && valorLiquidoGasto(tx) > 0)
       .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a))
       .slice(0, 10);
     el.hidden = !gastos.length;
@@ -1754,7 +1840,7 @@
     const maior = itens[0][1];
     state.catsAbertas = state.catsAbertas || new Set();
     // Sem subcategorias, ao abrir mostra os maiores lançamentos do mês daquela categoria
-    const gastosDoMes = lancamentosDoMes(state.mes).filter(tx => tx.valor < 0 && !ehMov(tx) && valorLiquidoGasto(tx) > 0);
+    const gastosDoMes = lancamentosDoMes(state.mes).filter(tx => ehGasto(tx) && valorLiquidoGasto(tx) > 0);
     const daCat = cid => gastosDoMes.filter(tx => (cid === '__sem' ? !getCat(tx.catId) : tx.catId === cid))
       .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a));
     el.innerHTML = `
@@ -1820,7 +1906,7 @@
     const diasDe = m => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
     const nDias = diasDe(ym);
     const hoje = atual ? Math.min(new Date().getDate(), nDias) : nDias;
-    const gastosDe = m => lancamentosDoMes(m).filter(tx => tx.valor < 0 && !ehMov(tx))
+    const gastosDe = m => lancamentosDoMes(m).filter(ehGasto)
       .map(tx => ({ dia: Number(tx.data.slice(8, 10)), v: valorLiquidoGasto(tx), cat: tx.catId || '' }));
     const acum = (gs, dia) => gs.reduce((a, g) => a + (g.dia <= dia ? g.v : 0), 0);
     const doMes = gastosDe(ym);
@@ -1972,11 +2058,11 @@
       .sort((a, b) => (b.data || '').localeCompare(a.data || '') || String(b.id).localeCompare(String(a.id)));
 
     const totEnt = filtrados
-      .filter(x => x.valor > 0 && getCat(x.catId)?.tipo !== 'mov')
-      .reduce((a, b) => a + valorLiquidoEntrada(b), 0);
+      .filter(ehEntrada)
+      .reduce((a, b) => a + valorNoTotal(b), 0);
     const totSai = filtrados
-      .filter(x => x.valor < 0 && getCat(x.catId)?.tipo !== 'mov')
-      .reduce((a, b) => a + valorLiquidoGasto(b), 0);
+      .filter(ehGasto)
+      .reduce((a, b) => a + valorNoTotal(b), 0);
     $('#lancResumo').innerHTML = `<span>${filtrados.length} ${filtrados.length === 1 ? 'lançamento' : 'lançamentos'}</span>
       <span class="pl pl-e num">+${moed(totEnt, true)}</span><span class="pl pl-s num">−${moed(totSai, true)}</span>`;
 
@@ -2535,6 +2621,7 @@
 
     const occNoArquivo = new Map();
     const novos = [];
+    const lote = uid('imp'); // cada importação tem um número, para poder ser desfeita inteira
     let duplicados = 0;
 
     for (const it of itens) {
@@ -2583,7 +2670,8 @@
         fitid: it.fitid || '',
         fatura,
         fonte,
-        hashImport
+        hashImport,
+        lote
       });
     }
 
@@ -2603,7 +2691,9 @@
       duplicados,
       autoClassificados: novos.filter(x => x.catId).length,
       paresTransf: conciliados.length,
-      contaNome: conta.nome
+      contaNome: conta.nome,
+      contaId: conta.id,
+      lote: novos.length ? lote : ''
     };
   }
 
@@ -2631,6 +2721,80 @@
       `;
     }
     box.prepend(div);
+    if (res && res.lote) registrarImportacao(fileName, res);
+  }
+
+  /* ---------- Histórico de importações (desfazer uma importação inteira) ---------- */
+
+  async function registrarImportacao(arquivo, res) {
+    const h = (await kvGet('importacoes', [])).filter(x => x.lote !== res.lote);
+    h.unshift({ lote: res.lote, arquivo, conta: res.contaNome, contaId: res.contaId, n: res.novos, quando: new Date().toISOString() });
+    await kvSet('importacoes', h.slice(0, 30));
+    renderHistoricoImport();
+  }
+
+  async function renderHistoricoImport() {
+    const el = $('#impHist');
+    if (!el) return;
+    const vivos = new Map();
+    for (const tx of state.lancamentos) if (tx.lote) vivos.set(tx.lote, (vivos.get(tx.lote) || 0) + 1);
+    const h = (await kvGet('importacoes', [])).filter(x => vivos.has(x.lote));
+    el.hidden = state.exemplo || !h.length;
+    if (el.hidden) return;
+    el.innerHTML = `<h2>Importações anteriores</h2>
+      <p class="mut">Importou o arquivo errado ou na conta errada? Desfazer apaga só os lançamentos que vieram daquele arquivo.</p>
+      ${h.map(x => `<div class="imp-l"><span><b>${esc(x.arquivo)}</b><small>${esc(x.conta)} · ${vivos.get(x.lote)} ${vivos.get(x.lote) === 1 ? 'lançamento' : 'lançamentos'} · ${dataBR(x.quando.slice(0, 10))}</small></span>
+        <button type="button" class="btn sm" data-desfazer-imp="${esc(x.lote)}">Desfazer</button></div>`).join('')}`;
+    $$('[data-desfazer-imp]', el).forEach(b => { b.onclick = () => confirmarDesfazerImportacao(b.dataset.desfazerImp); });
+  }
+
+  function confirmarDesfazerImportacao(lote) {
+    const sai = state.lancamentos.filter(tx => tx.lote === lote);
+    const mexidos = sai.filter(tx => tx.catOrigem === 'usuario' || tx.vaquinha || tx.vaquinhaDe || (tx.pessoas || []).length).length;
+    abrirModal({
+      titulo: 'Desfazer importação',
+      desc: `${sai.length} ${sai.length === 1 ? 'lançamento será apagado' : 'lançamentos serão apagados'}.`
+        + (mexidos ? ` ${mexidos} ${mexidos === 1 ? 'deles já tinha' : 'deles já tinham'} categoria, pessoa ou vaquinha escolhida por você; isso também sai.` : '')
+        + ' Os outros lançamentos não mudam. Para trazer de volta, é só importar o arquivo de novo.',
+      html: '',
+      okTexto: 'Desfazer importação',
+      onOk: async () => { await desfazerImportacao(lote); return true; }
+    });
+  }
+
+  async function desfazerImportacao(lote) {
+    const sai = state.lancamentos.filter(tx => tx.lote === lote);
+    if (!sai.length) return;
+    const ids = new Set(sai.map(tx => tx.id));
+    const mud = new Set();
+    // vaquinhas e devoluções ligadas a esses lançamentos voltam ao normal antes
+    for (const e of state.lancamentos) {
+      if (ids.has(e.id) || !e.vaquinhaDe || !ids.has(e.vaquinhaDe)) continue;
+      e.usadoAbate = round2(Math.max(0, (Number(e.usadoAbate) || 0) - (Number(e.vaqValor) || 0)));
+      if (e.vaqAntes) Object.assign(e, e.vaqAntes);
+      delete e.vaqAntes; delete e.vaqValor; delete e.vaquinhaDe;
+      mud.add(e);
+    }
+    for (const e of sai) {
+      const g = e.vaquinhaDe && state.lancamentos.find(x => x.id === e.vaquinhaDe && !ids.has(x.id));
+      if (!g) continue;
+      g.abatido = round2(Math.max(0, (Number(g.abatido) || 0) - (Number(e.vaqValor) || 0)));
+      if (!state.lancamentos.some(x => x.vaquinhaDe === g.id && !ids.has(x.id))) delete g.vaquinha;
+      mud.add(g);
+    }
+    state.lancamentos = state.lancamentos.filter(tx => !ids.has(tx.id));
+    for (const id of ids) await dbDelLanc(id);
+    for (const tx of desfazerEstornosSoltos()) mud.add(tx);
+    // transferência que tinha o outro lado nesta importação volta a ficar sem par (ou acha outro)
+    for (const tx of conciliarTransferencias()) mud.add(tx);
+    if (mud.size) await dbPutLanc([...mud]);
+    let contasMud = false;
+    for (const c of state.contas) if (recalcularSaldoInicialPorExtrato(c)) contasMud = true;
+    if (contasMud) await kvSet('contas', state.contas);
+    treinarIA();
+    render();
+    renderHistoricoImport();
+    toast(`Importação desfeita: ${ids.size} ${ids.size === 1 ? 'lançamento apagado' : 'lançamentos apagados'}`);
   }
 
   async function processarArquivosImport(fileList) {
@@ -3051,7 +3215,7 @@
     return lista.length;
   }
 
-  function abrirModalLancamento(tx = null) {
+  function abrirModalLancamento(tx = null, opts = {}) {
     const novo = !tx;
     // Lançamento que veio do extrato: data, valor, conta e sentido (entrou/saiu) são os do banco.
     const importado = Boolean(tx && (tx.fitid || tx.hashImport));
@@ -3082,7 +3246,8 @@
     };
 
     abrirModal({
-      titulo: novo ? 'Novo lançamento' : 'Editar lançamento',
+      titulo: opts.titulo || (novo ? 'Novo lançamento' : 'Editar lançamento'),
+      okTexto: opts.okTexto || 'Salvar',
       desc: [
         importado ? `Veio do extrato de ${getConta(tx.contaId)?.nome || 'uma conta'}: data, valor e conta são os do banco.` : '',
         tx && tx.abatido > 0 ? `Já possui ${moed(tx.abatido)} abatidos por reembolso.` : ''
@@ -3390,7 +3555,31 @@
         render();
         if (novo) toast(msg);
         else toast(msg, { texto: 'Desfazer', fn: () => desfazerEdicao(antes, regrasAntes) });
+        // "Salvar e próximo": abre o seguinte depois que este diálogo fechar
+        if (opts.proximo) setTimeout(opts.proximo, 0);
       }
+    });
+  }
+
+  /**
+   * Classificar os gastos sem categoria do mês um atrás do outro, do maior para o menor.
+   * Os que uma regra nova já resolveu no caminho são pulados.
+   */
+  function classificarUmPorUm(fila = null, i = 0) {
+    const sem = id => { const t = state.lancamentos.find(x => x.id === id); return t && !getCat(t.catId) ? t : null; };
+    const ids = fila || lancamentosDoMes(state.mes).filter(tx => ehGasto(tx) && !getCat(tx.catId))
+      .sort((a, b) => valorLiquidoGasto(b) - valorLiquidoGasto(a)).map(tx => tx.id);
+    let k = i;
+    while (k < ids.length && !sem(ids[k])) k++;
+    if (k >= ids.length) {
+      if (fila) toast('Pronto: todos os gastos do mês têm categoria');
+      return;
+    }
+    const resta = ids.slice(k + 1).filter(sem).length;
+    abrirModalLancamento(sem(ids[k]), {
+      titulo: resta ? `Sem categoria · faltam ${resta + 1}` : 'Sem categoria · último',
+      okTexto: resta ? 'Salvar e próximo' : 'Salvar',
+      proximo: resta ? () => classificarUmPorUm(ids, k + 1) : null
     });
   }
 
@@ -3462,27 +3651,28 @@
    * Também acha quem completa depois: Pix novo de quem já mandou para uma vaquinha, até 30 dias.
    */
   function sugestoesVaquinha() {
+    const P = POLITICA.vaquinha;
     const nao = new Set(state.vaqNao || []);
     const recorrentes = remetentesRecorrentes();
     const livres = state.lancamentos.filter(e => entradaLivre(e, recorrentes));
     const usadas = new Set();
     const novas = [];
-    const gastos = state.lancamentos.filter(g => g.valor <= -100 && !ehMov(g) && !g.vaquinha && !nao.has(g.id)
-      && !ehCartao(g.contaId) && valorLiquidoGasto(g) >= 100);
+    const gastos = state.lancamentos.filter(g => g.valor <= -P.gastoMin && !ehMov(g) && !g.vaquinha && !nao.has(g.id)
+      && !ehCartao(g.contaId) && valorLiquidoGasto(g) >= P.gastoMin);
     const cands = [];
     for (const g of gastos) {
       const v = Math.abs(g.valor);
       const dg = diaNum(g);
-      const es = livres.filter(e => diaNum(e) >= dg - 3 && diaNum(e) <= dg + 7 && e.valor <= v * 0.4);
+      const es = livres.filter(e => diaNum(e) >= dg - P.diasAntes && diaNum(e) <= dg + P.diasDepois && e.valor <= v * P.maxPorPessoa);
       const quem = new Set(es.map(chaveRemetente));
       const soma = es.reduce((a, e) => a + e.valor, 0);
-      if (quem.size < 3 || soma < v * 0.3 || soma > v * 1.2) continue;
+      if (quem.size < P.minPessoas || soma < v * P.somaMin || soma > v * P.somaMax) continue;
       const mesmoDia = es.filter(e => e.data === g.data).length;
       cands.push({ g, es, soma: round2(soma), pessoas: quem.size, nota: mesmoDia * 10 - Math.abs(soma - v) / v });
     }
     for (const c of cands.sort((a, b) => b.nota - a.nota)) {
       const es = c.es.filter(e => !usadas.has(e.id));
-      if (es.length < 3) continue;
+      if (es.length < P.minPessoas) continue;
       es.forEach(e => usadas.add(e.id));
       novas.push({ tipo: 'nova', g: c.g, es, soma: round2(es.reduce((a, e) => a + e.valor, 0)), pessoas: new Set(es.map(chaveRemetente)).size });
     }
@@ -3493,7 +3683,7 @@
       const dg = diaNum(g);
       for (const e of livres) {
         if (usadas.has(e.id) || nao.has(`${g.id}:${e.id}`)) continue;
-        if (diaNum(e) < dg - 3 || diaNum(e) > dg + 30 || e.valor > Math.abs(g.valor) * 0.4) continue;
+        if (diaNum(e) < dg - P.diasAntes || diaNum(e) > dg + P.diasCompletar || e.valor > Math.abs(g.valor) * P.maxPorPessoa) continue;
         if (!quem.has(chaveRemetente(e))) continue;
         usadas.add(e.id);
         atrasadas.push({ tipo: 'atrasada', g, es: [e], soma: e.valor, pessoas: 1 });
@@ -3514,7 +3704,7 @@
       let soma = 0, k = 0;
       const c = [];
       for (let i = 0; i < n; i++) if (m & (1 << i)) { soma += es[i].valor; c.push(es[i]); k++; }
-      if (k <= 4 && Math.abs(soma - alvo) < 0.005) return c;
+      if (k <= POLITICA.devolucao.maxPix && Math.abs(soma - alvo) < 0.005) return c;
     }
     return null;
   }
@@ -3528,6 +3718,7 @@
    *    R$ 500 que sai e R$ 500 que entra é coincidência demais.
    */
   function sugestoesDevolucao() {
+    const P = POLITICA.devolucao;
     const nao = new Set(state.vaqNao || []);
     const livre = tx => !ehMov(tx) && !tx.vaquinha && !tx.vaquinhaDe && !(tx.abatido > 0) && !(tx.usadoAbate > 0)
       && !tx.estornoDe && !tx.estornoPor;
@@ -3537,20 +3728,20 @@
       && !RE_ESTORNO.test(norm(e.desc)) && !pareceMesmaTitularidade(norm(e.desc)) && !/RENDIMENTO|JUROS|CASHBACK/.test(norm(e.desc)));
     const usados = new Set();
     const out = [];
-    const gastos = state.lancamentos.filter(g => g.valor <= -20 && livre(g) && !ehCartao(g.contaId) && !nao.has(`dev:${g.id}`))
+    const gastos = state.lancamentos.filter(g => g.valor <= -P.gastoMin && livre(g) && !ehCartao(g.contaId) && !nao.has(`dev:${g.id}`))
       .sort((a, b) => a.data.localeCompare(b.data));
     for (const g of gastos) {
       const v = round2(-g.valor);
       const dg = diaNum(g);
       const ng = nome(g);
-      const par = ents.find(e => !usados.has(e.id) && Math.abs(e.valor - v) < 0.005 && Math.abs(diaNum(e) - dg) <= 10 && nomesBatem(nome(e), ng));
+      const par = ents.find(e => !usados.has(e.id) && Math.abs(e.valor - v) < 0.005 && Math.abs(diaNum(e) - dg) <= P.diasMesmoValor && nomesBatem(nome(e), ng));
       if (par) {
         usados.add(par.id);
         out.push({ tipo: 'devolucao', g, es: [par], soma: v, mesmoNome: true, pessoas: 1 });
         continue;
       }
-      if (v < 50 || redondo(v)) continue;
-      const cand = ents.filter(e => !usados.has(e.id) && diaNum(e) >= dg - 3 && diaNum(e) <= dg + 10 && e.valor <= v + 0.005);
+      if (v < P.exatoMin || redondo(v)) continue;
+      const cand = ents.filter(e => !usados.has(e.id) && diaNum(e) >= dg - P.diasAntes && diaNum(e) <= dg + P.diasDepois && e.valor <= v + 0.005);
       const grupos = [];
       for (const e of cand) {
         const gr = grupos.find(x => nomesBatem(nome(x[0]), nome(e)));
@@ -4679,5 +4870,14 @@
     irPara('painel');
   }
 
+  // Página de testes (testes/rodar.html): expõe as funções puras e não abre o banco de dados nem a tela.
+  if (window.BOLSO_TESTE) {
+    window.BolsoTeste = {
+      state, CATS_PADRAO, POLITICA, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
+      valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
+      somaExata, nomeDaTransf, chaveRemetente
+    };
+    return;
+  }
   init();
 })();

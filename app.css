@@ -1368,3 +1368,11 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .mg-lista .num { font-weight: 600; white-space: nowrap; }
 .bk-aviso { background: color-mix(in srgb, #EF9F27 18%, var(--card)); border-radius: 10px; padding: 8px 12px; font-size: 0.88rem; }
 .bk-aviso p { margin: 4px 0; }
+
+/* Histórico de importações (2.10) */
+#impHist h2 { margin-bottom: 4px; }
+.imp-l { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--lin); font-size: 0.9rem; }
+.imp-l > span { min-width: 0; overflow-wrap: anywhere; }
+.imp-l small { display: block; font-size: 0.75rem; color: var(--mut); }
+.imp-l .btn { flex: none; }
+#cardPreco .pv-v small { font-size: 0.72rem; color: var(--mut); }

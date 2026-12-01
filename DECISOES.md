@@ -1,0 +1,57 @@
+# Decisões do Bolso
+
+Escolhas feitas de propósito, com o motivo. Antes de "simplificar" algo que parece estranho no código, veja se está aqui.
+Uma decisão nova, ou a mudança de uma antiga, entra neste arquivo no mesmo commit.
+
+Formato: **decisão** — por quê — onde está / como é garantido.
+
+## Privacidade
+
+1. **Nenhum dado sai do aparelho.** Sem servidor, sem conta, sem telemetria, sem biblioteca carregada de fora.
+   — O app guarda extratos de pessoas reais.
+   — `index.html`: `Content-Security-Policy` com `connect-src 'self'` e `script-src 'self'`; o navegador bloqueia qualquer envio para outro endereço. Bibliotecas ficam em `vendor/`.
+2. **Nada de script dentro do HTML.** O ajuste de tema roda em `tema.js`.
+   — A trava acima proíbe scripts embutidos; é ela que impede código injetado de rodar.
+3. **Nomes de lojas e pessoas da usuária nunca vão para o vocabulário público** (`REGRAS_POR_CAT`, `classificador.js`).
+   — O repositório é público. O que é dela fica nas regras salvas no aparelho.
+4. **Testes usam dados inventados.** Os arquivos de `testes/` não têm lançamentos reais.
+
+## Totais
+
+5. **O que conta como gasto ou entrada é decidido num lugar só:** `contaNoTotal(tx)` e `valorNoTotal(tx)` em `app.js`.
+   — Antes, o teste "é movimentação, não conta" estava espalhado em dezenas de pontos e as telas podiam discordar.
+   — `testes/rodar.html` confere os casos.
+6. **Transferência, fatura, aplicação e resgate não contam** (categoria do tipo `mov`). **Estorno abate o gasto de origem**, sem virar entrada.
+7. **Vaquinha e devolução abatem o gasto no mês do gasto**; o lançamento do banco não é alterado, só ganha o vínculo (`vaquinhaDe`, `vaqValor`).
+
+## Classificação
+
+8. **Regra do usuário exige o mesmo tipo** (`tipoCombina`): uma regra criada num gasto não pega uma entrada.
+   — Um Pix recebido de alguém não pode virar "presente" só porque um Pix enviado à mesma pessoa foi.
+9. **Regras casam pelo começo das palavras; uma palavra única de até 4 letras precisa casar inteira.**
+   — "PAO" pegava "PAOLO". Com 5+ letras o prefixo continua valendo (nomes cortados pelo banco, "CARLOS EDU").
+10. **Letra solta se junta à palavra seguinte no texto da regra** (`textoRegra`).
+11. **O que a pessoa escolheu nunca é refeito pelo automático** (`catOrigem === 'usuario'`), inclusive "Sem categoria".
+12. **Transferência para a própria titular vira "não conta"**, aprendendo o nome da titular (`aprenderTitular`); só quando o nome aparece dos dois lados e não é estorno.
+    — A primeira versão aprendeu "Pix Nao Efetuado" como titular.
+
+## Vaquinha e devolução
+
+13. **Vaquinha:** 3 ou mais pessoas, cada uma até 40% do gasto, soma entre 30% e 120%, de 3 dias antes a 7 dias depois. Quem manda dinheiro todo mês fica de fora, e **salário e pensão nunca entram**.
+    — Pagamentos de pacientes perto do pagamento da contadora viraram uma falsa vaquinha.
+    — Os números ficam em `POLITICA` no topo de `app.js`.
+14. **Devolução:** mesmo nome e mesmo valor em até 10 dias, ou reembolso exato com centavos por uma pessoa em até 4 Pix.
+15. **Sempre como sugestão, nunca automático.** A usuária confirma; tudo tem "desfazer".
+
+## Dados
+
+16. **O backup leva tudo** (lançamentos, categorias criadas, regras, pessoas, ajustes) e mostra data e conteúdo antes de restaurar.
+    — Categorias criadas no computador não chegaram ao celular numa versão antiga.
+17. **Categorias padrão movidas ou apagadas são remapeadas** (`resolverCat`), em vez de recriadas.
+18. **"Limpar dados" pede para salvar uma cópia antes.**
+19. **Desfazer em vez de confirmar:** ações em massa mostram um aviso com "Desfazer" por 8 segundos.
+
+## Publicação
+
+20. **Cada versão muda `VERSAO` em `app.js` e `CACHE` em `sw.js`.** O service worker novo recarrega o app.
+21. **Publicar (push) só quando o dono pedir.** Antes disso: testar no navegador e fazer o commit.

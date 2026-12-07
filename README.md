@@ -8,6 +8,7 @@ Controle financeiro pessoal que roda inteiro no navegador. Pode ser instalado no
 - **Previsão até o fim do mês:** o que ainda deve sair (contas que se repetem com valor parecido, fatura que vence e o gasto do dia a dia nos mesmos dias dos meses anteriores) e quanto sobra ou falta com o saldo de hoje. Entradas irregulares não entram no número, só como referência.
 - Pagamento de fatura, transferência entre as próprias contas e aplicação/resgate não contam como gasto nem como entrada.
 - Orçamento por categoria, comparação com o ritmo do mês, últimos 6 meses, cópia de segurança em JSON e exportação em CSV.
+- **Juntar cópia de outro aparelho:** soma os lançamentos, contas, categorias, pessoas e regras de outro celular aos daqui, sem repetir (mesmo id, FITID, data/valor/descrição, ou o mesmo valor em outro formato de arquivo até 4 dias depois). O que já está no aparelho não muda.
 
 ## Arquivos
 
@@ -15,7 +16,7 @@ Controle financeiro pessoal que roda inteiro no navegador. Pode ser instalado no
 | --- | --- |
 | `index.html`, `app.css`, `app.js` | o app (sem bibliotecas externas) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | instalação e uso offline |
-| `nucleo.js` | funções puras de importação (OFX, CSV) e de conferência da cópia de segurança |
+| `nucleo.js` | funções puras de importação (OFX, CSV) e da cópia de segurança (conferir e juntar) |
 | `testes/` | extratos fictícios e testes automáticos (`npm test`, Node 18+) |
 
 ## Rodar no computador

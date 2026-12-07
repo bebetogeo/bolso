@@ -231,7 +231,210 @@
     return { ok: true };
   }
 
-  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup };
+
+  /**
+   * A mesma conta, venha o extrato em OFX ou em PDF: primeiro pela chave do arquivo, depois pelo
+   * código do banco + número da conta (só os dígitos, sem zeros à esquerda; com ou sem o dígito
+   * verificador; o OFX do Itaú, por exemplo, pode trazer agência e conta juntas).
+   */
+  function digitosConta(s) {
+    return String(s || '').replace(/\D/g, '').replace(/^0+/, '');
+  }
+  function mesmoNumeroConta(a, b) {
+    a = digitosConta(a);
+    b = digitosConta(b);
+    const pares = [[a, b], [a.slice(0, -1), b], [a, b.slice(0, -1)]];
+    return pares.some(([x, y]) => x.length >= 4 && y.length >= 4 && (x.endsWith(y) || y.endsWith(x)));
+  }
+  function bancoENumero(conta) {
+    if (conta.codBanco || conta.numeroConta) return { banco: conta.codBanco, numero: conta.numeroConta };
+    const m = /^(?:ofx|pdf):([^:]*):([^:]*):/.exec(conta.chaveOfx || ''); // contas criadas antes da 2.3
+    return m ? { banco: m[1], numero: m[2] === 'principal' ? '' : m[2] } : { banco: '', numero: '' };
+  }
+
+  /**
+   * Junta a cópia de outro aparelho com os dados deste, sem duplicar. O que já está aqui vale mais:
+   * conta, categoria, pessoa e regra iguais (pelo id, pelo banco e número da conta ou pelo nome) ficam
+   * como estão; só entra o que falta. Lançamento repetido é o de mesmo id, mesmo FITID, mesma data,
+   * valor e descrição, ou (vindo de outro formato de arquivo) mesmo valor com até 4 dias de diferença
+   * e uma palavra em comum. Não altera `atual` nem `copia`.
+   */
+  function juntarCopia(atual, copia) {
+    const clone = o => JSON.parse(JSON.stringify(o ?? null));
+    const d = {
+      contas: clone(atual.contas || []),
+      categorias: clone(atual.categorias || []),
+      regras: clone(atual.regras || []),
+      orcamentos: clone(atual.orcamentos || {}),
+      fixasOcultas: [...(atual.fixasOcultas || [])],
+      pessoas: clone(atual.pessoas || []),
+      lancamentos: clone(atual.lancamentos || [])
+    };
+    const c = clone(copia);
+    const resumo = { novos: 0, repetidos: 0, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0 };
+    const cent = v => Math.round(v * 100);
+
+    // Contas
+    const mapaConta = {};
+    for (const ct of c.contas || []) {
+      const cartao = x => (x.tipo === 'cartao') === (ct.tipo === 'cartao');
+      const bn = bancoENumero(ct);
+      const daCopia = (c.lancamentos || []).filter(tx => tx.contaId === ct.id);
+      const chaves = new Set(daCopia.map(tx => `${tx.data}|${cent(tx.valor)}`));
+      const mesmosLanc = x => {
+        if (chaves.size < 3) return false;
+        const n = new Set(d.lancamentos.filter(tx => tx.contaId === x.id && chaves.has(`${tx.data}|${cent(tx.valor)}`))
+          .map(tx => `${tx.data}|${cent(tx.valor)}`)).size;
+        return n >= 3 && n >= chaves.size * 0.3;
+      };
+      const igual = d.contas.find(x => x.id === ct.id)
+        || (ct.chaveOfx && d.contas.find(x => x.chaveOfx === ct.chaveOfx))
+        || (bn.banco && bn.numero && d.contas.find(x => {
+          const b = bancoENumero(x);
+          return cartao(x) && b.banco && Number(b.banco) === Number(bn.banco) && mesmoNumeroConta(b.numero, bn.numero);
+        }))
+        || d.contas.find(x => cartao(x) && !(bancoENumero(x).banco && bancoENumero(x).numero) && mesmosLanc(x));
+      if (igual) {
+        mapaConta[ct.id] = igual.id;
+        if (!igual.codBanco && ct.codBanco) igual.codBanco = ct.codBanco;
+        if (!igual.numeroConta && ct.numeroConta) igual.numeroConta = ct.numeroConta;
+        if (ct.saldos) igual.saldos = { ...ct.saldos, ...(igual.saldos || {}) };
+        if (typeof ct.saldoExtrato === 'number' && (!igual.saldoExtratoData || (ct.saldoExtratoData || '') > igual.saldoExtratoData)) {
+          igual.saldoExtrato = ct.saldoExtrato;
+          igual.saldoExtratoData = ct.saldoExtratoData;
+        }
+      } else {
+        mapaConta[ct.id] = ct.id;
+        d.contas.push(ct);
+        resumo.contasNovas++;
+      }
+    }
+
+    // Categorias e subcategorias
+    const mapaCat = {};
+    const mapaSub = {};
+    for (const cat of c.categorias || []) {
+      const igual = d.categorias.find(x => x.id === cat.id) || d.categorias.find(x => norm(x.nome) === norm(cat.nome));
+      if (!igual) {
+        mapaCat[cat.id] = cat.id;
+        for (const s of cat.subs || []) mapaSub[`${cat.id}|${s.id}`] = s.id;
+        d.categorias.push(cat);
+        resumo.categoriasNovas++;
+        continue;
+      }
+      mapaCat[cat.id] = igual.id;
+      for (const s of cat.subs || []) {
+        const subs = igual.subs || (igual.subs = []);
+        const sIgual = subs.find(x => x.id === s.id) || subs.find(x => norm(x.nome) === norm(s.nome));
+        if (sIgual) mapaSub[`${cat.id}|${s.id}`] = sIgual.id;
+        else {
+          const id = subs.some(x => x.id === s.id) ? `${s.id}-${subs.length}` : s.id;
+          subs.push({ ...s, id });
+          mapaSub[`${cat.id}|${s.id}`] = id;
+          resumo.categoriasNovas++;
+        }
+      }
+    }
+    const catDe = id => (id ? mapaCat[id] ?? id : id);
+    const subDe = (catId, subId) => (subId ? mapaSub[`${catId}|${subId}`] ?? subId : subId);
+
+    // Pessoas
+    const mapaPes = {};
+    for (const p of c.pessoas || []) {
+      const igual = d.pessoas.find(x => x.id === p.id) || d.pessoas.find(x => norm(x.nome) === norm(p.nome));
+      if (igual) mapaPes[p.id] = igual.id;
+      else {
+        mapaPes[p.id] = p.id;
+        d.pessoas.push(p);
+        resumo.pessoasNovas++;
+      }
+    }
+    const comPessoas = o => {
+      if (Array.isArray(o.pessoas)) o.pessoas = [...new Set(o.pessoas.map(id => mapaPes[id] ?? id))];
+      if (o.partes && typeof o.partes === 'object') {
+        o.partes = Object.fromEntries(Object.entries(o.partes).map(([id, v]) => [mapaPes[id] ?? id, v]));
+      }
+      return o;
+    };
+
+    // Regras: as daqui têm prioridade; as novas entram no fim
+    const textos = new Set(d.regras.map(r => norm(r.texto)));
+    for (const r of c.regras || []) {
+      if (!r || textos.has(norm(r.texto))) continue;
+      textos.add(norm(r.texto));
+      d.regras.push(comPessoas({ ...r, catId: catDe(r.catId), subId: subDe(r.catId, r.subId) }));
+      resumo.regrasNovas++;
+    }
+
+    for (const [cid, v] of Object.entries(c.orcamentos || {})) {
+      const id = catDe(cid);
+      if (!(id in d.orcamentos)) d.orcamentos[id] = v;
+    }
+    for (const k of c.fixasOcultas || []) if (!d.fixasOcultas.includes(k)) d.fixasOcultas.push(k);
+
+    // Lançamentos
+    const porId = new Map(d.lancamentos.map(tx => [tx.id, tx]));
+    const porFitid = new Map();
+    const porConteudo = new Map();
+    const porValor = new Map();
+    const usados = new Set();
+    const empilha = (m, k, tx) => { if (!m.has(k)) m.set(k, []); m.get(k).push(tx); };
+    for (const tx of d.lancamentos) {
+      if (tx.fitid) porFitid.set(`${tx.contaId}|${tx.fitid}|${tx.data}|${cent(tx.valor)}`, tx);
+      empilha(porConteudo, `${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`, tx);
+      empilha(porValor, `${tx.contaId}|${cent(tx.valor)}`, tx);
+    }
+    const palavras = s => new Set(norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w)));
+    const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+    const fonteDe = tx => tx.fonte || (tx.fitid ? 'ofx' : 'csv');
+    const importado = tx => !!(tx.fitid || tx.hashImport);
+    const livre = lista => (lista || []).find(tx => !usados.has(tx));
+    const mapaTx = {};
+    const novos = [];
+    for (const orig of c.lancamentos || []) {
+      const tx = comPessoas({ ...orig });
+      tx.contaId = mapaConta[tx.contaId] ?? tx.contaId;
+      tx.subId = subDe(tx.catId, tx.subId);
+      tx.catId = catDe(tx.catId);
+      let igual = porId.get(tx.id)
+        || (tx.fitid && porFitid.get(`${tx.contaId}|${tx.fitid}|${tx.data}|${cent(tx.valor)}`))
+        || livre(porConteudo.get(`${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`));
+      if (igual && usados.has(igual) && igual !== porId.get(tx.id)) igual = null;
+      if (!igual && importado(tx)) {
+        const pw = palavras(tx.desc);
+        let nota = Infinity;
+        for (const x of porValor.get(`${tx.contaId}|${cent(tx.valor)}`) || []) {
+          if (usados.has(x) || !importado(x) || fonteDe(x) === fonteDe(tx)) continue;
+          const dd = dias(x.data, tx.data);
+          if (dd > 4 || ![...palavras(x.desc)].some(w => pw.has(w))) continue;
+          if (dd < nota) { nota = dd; igual = x; }
+        }
+      }
+      if (igual) {
+        usados.add(igual);
+        mapaTx[orig.id] = igual.id;
+        resumo.repetidos++;
+        continue;
+      }
+      mapaTx[orig.id] = tx.id;
+      novos.push(tx);
+    }
+    // Estorno e vaquinha apontam para outro lançamento: segue para o equivalente daqui ou some
+    const ids = new Set([...d.lancamentos.map(tx => tx.id), ...novos.map(tx => tx.id)]);
+    for (const tx of novos) {
+      for (const k of ['estornoPor', 'estornoDe', 'vaquinhaDe']) {
+        if (!tx[k]) continue;
+        const alvo = mapaTx[tx[k]] ?? tx[k];
+        if (ids.has(alvo)) tx[k] = alvo;
+        else delete tx[k];
+      }
+    }
+    d.lancamentos.push(...novos);
+    resumo.novos = novos.length;
+    return { dados: d, resumo };
+  }
+
+  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup, digitosConta, mesmoNumeroConta, bancoENumero, juntarCopia };
   g.BolsoNucleo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

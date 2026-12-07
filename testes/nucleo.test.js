@@ -137,3 +137,89 @@ test('validarBackup recusa categoria sem nome e descarta cor inválida', () => {
   assert.equal(N.validarBackup(corRuim).ok, true);
   assert.equal(corRuim.categorias[0].cor, undefined);
 });
+
+test('juntarCopia: soma o que falta e não repete o que já está aqui', () => {
+  const aqui = {
+    contas: [{ id: 'ct1', nome: 'Itaú', tipo: 'corrente', codBanco: '341', numeroConta: '12345-6' }],
+    categorias: [{ id: 'mercado', nome: 'Mercado', subs: [{ id: 's1', nome: 'Feira' }] }],
+    regras: [{ texto: 'PADARIA', catId: 'mercado', subId: '' }],
+    orcamentos: { mercado: 800 },
+    fixasOcultas: ['a'],
+    pessoas: [{ id: 'p1', nome: 'Léo' }],
+    lancamentos: [
+      { id: 't1', contaId: 'ct1', data: '2026-11-03', desc: 'PADARIA DO ZE', valor: -12.5, fitid: 'F1', fonte: 'ofx' },
+      { id: 't2', contaId: 'ct1', data: '2026-11-05', desc: 'Café', valor: -8 }
+    ]
+  };
+  const antes = JSON.stringify(aqui);
+  const copia = {
+    contas: [
+      { id: 'ctA', nome: 'Itaú dela', tipo: 'corrente', codBanco: '0341', numeroConta: '000123456' },
+      { id: 'ctB', nome: 'Nubank', tipo: 'cartao' }
+    ],
+    categorias: [
+      { id: 'cX', nome: 'mercado', subs: [{ id: 'sX', nome: 'feira' }, { id: 'sY', nome: 'Açougue' }] },
+      { id: 'pets', nome: 'Pets', subs: [] }
+    ],
+    regras: [{ texto: 'padaria', catId: 'cX', subId: '' }, { texto: 'PETZ', catId: 'pets', subId: '', pessoas: ['pA'] }],
+    orcamentos: { cX: 500, pets: 200 },
+    fixasOcultas: ['a', 'b'],
+    pessoas: [{ id: 'pA', nome: 'leo' }, { id: 'pB', nome: 'Ana' }],
+    lancamentos: [
+      { id: 'x1', contaId: 'ctA', data: '2026-11-03', desc: 'PADARIA DO ZE', valor: -12.5, fitid: 'F1', fonte: 'ofx' },
+      { id: 'x2', contaId: 'ctA', data: '2026-11-07', desc: 'PADARIA ZE LTDA', valor: -12.5, hashImport: 'h', fonte: 'pdf' },
+      { id: 'x3', contaId: 'ctA', data: '2026-11-05', desc: 'café', valor: -8 },
+      { id: 'x4', contaId: 'ctA', data: '2026-11-05', desc: 'Café', valor: -8 },
+      { id: 'x5', contaId: 'ctB', data: '2026-11-10', desc: 'PETZ', valor: -90, catId: 'pets', pessoas: ['pA'], partes: { pA: 50 } },
+      { id: 'x6', contaId: 'ctA', data: '2026-11-20', desc: 'Açougue', valor: -40, catId: 'cX', subId: 'sY', estornoPor: 'x1' }
+    ]
+  };
+  const { dados, resumo } = N.juntarCopia(aqui, copia);
+  assert.equal(JSON.stringify(aqui), antes, 'não altera os dados daqui');
+
+  assert.deepEqual(resumo, { novos: 4, repetidos: 2, contasNovas: 1, categoriasNovas: 2, pessoasNovas: 1, regrasNovas: 1 });
+  assert.deepEqual(dados.contas.map(c => c.id), ['ct1', 'ctB']);
+  assert.deepEqual(dados.pessoas.map(p => p.nome), ['Léo', 'Ana']);
+  assert.deepEqual(dados.categorias.find(c => c.id === 'mercado').subs.map(s => s.nome), ['Feira', 'Açougue']);
+  assert.deepEqual(dados.regras.map(r => [r.texto, r.catId, r.pessoas]), [['PADARIA', 'mercado', undefined], ['PETZ', 'pets', ['p1']]]);
+  assert.deepEqual(dados.orcamentos, { mercado: 800, pets: 200 });
+  assert.deepEqual(dados.fixasOcultas, ['a', 'b']);
+
+  const novos = dados.lancamentos.slice(2);
+  assert.deepEqual(novos.map(t => t.id), ['x2', 'x4', 'x5', 'x6']);
+  assert.ok(novos.every(t => t.contaId !== 'ctA'), 'conta da cópia vira a conta daqui');
+  const petz = novos.find(t => t.id === 'x5');
+  assert.deepEqual([petz.contaId, petz.pessoas, petz.partes], ['ctB', ['p1'], { p1: 50 }]);
+  const acougue = novos.find(t => t.id === 'x6');
+  assert.deepEqual([acougue.catId, acougue.subId, acougue.estornoPor], ['mercado', 'sY', 't1']);
+});
+
+test('juntarCopia: mesmo valor de outro formato até 4 dias depois é o mesmo lançamento', () => {
+  const aqui = {
+    contas: [{ id: 'ct1', tipo: 'corrente', chaveOfx: 'ofx:341:123456:ck' }],
+    categorias: [],
+    lancamentos: [{ id: 't1', contaId: 'ct1', data: '2026-11-01', desc: 'PIX ENVIADO MARIA SILVA', valor: -100, fitid: 'A', fonte: 'ofx' }]
+  };
+  const copia = {
+    contas: [{ id: 'ctZ', tipo: 'corrente', chaveOfx: 'ofx:341:123456:ck' }],
+    categorias: [],
+    lancamentos: [
+      { id: 'z1', contaId: 'ctZ', data: '2026-11-03', desc: 'Maria Silva · Pix', valor: -100, hashImport: 'h1', fonte: 'pdf' },
+      { id: 'z2', contaId: 'ctZ', data: '2026-11-09', desc: 'Maria Silva · Pix', valor: -100, hashImport: 'h2', fonte: 'pdf' }
+    ]
+  };
+  const { dados, resumo } = N.juntarCopia(aqui, copia);
+  assert.equal(resumo.repetidos, 1);
+  assert.deepEqual(dados.lancamentos.map(t => t.id), ['t1', 'z2']);
+});
+
+test('juntarCopia: cópia do próprio aparelho não traz nada novo', () => {
+  const aqui = {
+    contas: [{ id: 'ct1', tipo: 'corrente' }],
+    categorias: [{ id: 'c', nome: 'C' }],
+    lancamentos: [{ id: 't1', contaId: 'ct1', data: '2026-11-01', desc: 'X', valor: 1 }]
+  };
+  const { dados, resumo } = N.juntarCopia(aqui, JSON.parse(JSON.stringify(aqui)));
+  assert.deepEqual(resumo, { novos: 0, repetidos: 1, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0 });
+  assert.equal(dados.lancamentos.length, 1);
+});

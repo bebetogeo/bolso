@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.2';
+  const VERSAO = '2.10.0';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -224,7 +224,7 @@
     return fmtMesCurto.format(new Date(Date.UTC(y, m - 1, 1))).replace('.', '');
   }
 
-  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup } = BolsoNucleo;
+  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup, mesmoNumeroConta, bancoENumero, juntarCopia } = BolsoNucleo;
 
   // Campos de valor são texto com teclado numérico (type="number" recusa a vírgula quando o celular está
   // em inglês). Mostram "1234,56" e são lidos por parseValor, que aceita vírgula ou ponto.
@@ -2235,25 +2235,6 @@
     return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31 ? `${m[1]}-${m[2]}-${m[3]}` : '';
   }
 
-  /**
-   * A mesma conta, venha o extrato em OFX ou em PDF: primeiro pela chave do arquivo, depois pelo
-   * código do banco + número da conta (só os dígitos, sem zeros à esquerda; com ou sem o dígito
-   * verificador; o OFX do Itaú, por exemplo, pode trazer agência e conta juntas).
-   */
-  function digitosConta(s) {
-    return String(s || '').replace(/\D/g, '').replace(/^0+/, '');
-  }
-  function mesmoNumeroConta(a, b) {
-    a = digitosConta(a);
-    b = digitosConta(b);
-    const pares = [[a, b], [a.slice(0, -1), b], [a, b.slice(0, -1)]];
-    return pares.some(([x, y]) => x.length >= 4 && y.length >= 4 && (x.endsWith(y) || y.endsWith(x)));
-  }
-  function bancoENumero(conta) {
-    if (conta.codBanco || conta.numeroConta) return { banco: conta.codBanco, numero: conta.numeroConta };
-    const m = /^(?:ofx|pdf):([^:]*):([^:]*):/.exec(conta.chaveOfx || ''); // contas criadas antes da 2.3
-    return m ? { banco: m[1], numero: m[2] === 'principal' ? '' : m[2] } : { banco: '', numero: '' };
-  }
   function acharOuCriarConta(lido) {
     const tipoBate = c => (c.tipo === 'cartao') === (lido.tipoConta === 'cartao');
     let conta = state.contas.find(c => c.chaveOfx === lido.chaveConta)
@@ -4039,85 +4020,42 @@
     });
   }
 
-  async function restaurarBackup(file) {
+  /**
+   * Troca os dados do app pelos de `d` (cópia restaurada ou juntada) numa gravação só.
+   * Devolve null se a gravação falhar (nada muda) ou { acao } com o botão Desfazer para o aviso
+   * (acao null no modo exemplo: não há o que recuperar).
+   */
+  async function trocarDados(d) {
+    const eraExemplo = state.exemplo;
+    const antes = Object.fromEntries(DADOS_COPIA.map(k => [k, state[k]]));
+    state.exemplo = false;
+    state.contas = d.contas || [];
+    state.categorias = d.categorias;
+    state.regras = d.regras || [];
+    state.orcamentos = d.orcamentos || {};
+    state.fixasOcultas = d.fixasOcultas || [];
+    state.pessoas = d.pessoas || [];
+    state.fPessoas = [];
+    state.lancamentos = d.lancamentos;
+
+    // Cópia de versão antiga (categorias sem origem): mesma migração de quando o app atualiza.
+    // Cópia recente não passa por ela (reescreveria descrições que ela pode ter editado).
+    if (state.lancamentos.some(tx => tx.catId && !tx.catOrigem)) aplicarMigracao();
+    conciliarTransferencias();
+    for (const c of state.contas) recalcularSaldoInicialPorExtrato(c);
+
     try {
-      const txt = await file.text();
-      const data = JSON.parse(txt);
-      const valida = validarBackup(data);
-      if (!valida.ok) {
-        toast(valida.erro);
-        return;
-      }
-      // Restaurar troca tudo o que está no app: confirma antes (escolher o arquivo errado apagaria os dados)
-      const atuais = state.exemplo ? 0 : state.lancamentos.length;
-      // De quando é a cópia e o que tem nela, para ela reconhecer o arquivo certo
-      const quando = data.exportadoEm ? new Date(data.exportadoEm) : null;
-      const quandoTxt = quando && !isNaN(quando)
-        ? `${quando.toLocaleDateString('pt-BR')} às ${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
-        : 'data desconhecida';
-      const nCats = data.categorias.length;
-      const nSubs = data.categorias.reduce((a, c) => a + ((c.subs || []).length), 0);
-      const resumo = `Cópia de ${quandoTxt}: ${data.lancamentos.length} lançamentos, ${nCats} categorias e ${nSubs} subcategorias.`;
-      // Categorias e subcategorias que estão aqui e sumiriam com a cópia (sinal de cópia mais antiga)
-      const nomesDe = cats => new Set(cats.flatMap(c => [norm(c.nome), ...(c.subs || []).map(x => `${norm(c.nome)} > ${norm(x.nome)}`)]));
-      const naCopia = nomesDe(data.categorias);
-      const somem = state.exemplo ? [] : state.categorias.flatMap(c => [
-        ...(naCopia.has(norm(c.nome)) ? [] : [c.nome]),
-        ...(c.subs || []).filter(x => !naCopia.has(`${norm(c.nome)} > ${norm(x.nome)}`) && naCopia.has(norm(c.nome))).map(x => `${c.nome} > ${x.nome}`)
-      ]);
-      const avisos = [];
-      if (atuais > data.lancamentos.length) avisos.push(`O app tem ${atuais} lançamentos agora e a cópia tem ${data.lancamentos.length}: pode ser uma cópia mais antiga.`);
-      if (somem.length) avisos.push(`Estas categorias estão aqui e não estão na cópia (vão sumir): ${somem.slice(0, 6).join(', ')}${somem.length > 6 ? '…' : ''}.`);
-      if (atuais || somem.length) {
-        const confirmou = await new Promise(resolve => {
-          let respondeu = false;
-          abrirModal({
-            titulo: 'Restaurar cópia?',
-            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Logo depois dá para desfazer por alguns segundos.`,
-            html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
-            okTexto: 'Restaurar',
-            onOk: () => { respondeu = true; resolve(true); },
-            onCancel: () => { respondeu = true; resolve(false); }
-          });
-          $('#dlg').addEventListener('close', () => { if (!respondeu) resolve(false); }, { once: true });
-        });
-        if (!confirmou) return;
-      }
-      const eraExemplo = state.exemplo;
-      const antes = Object.fromEntries(DADOS_COPIA.map(k => [k, state[k]]));
-      state.exemplo = false;
-      state.contas = data.contas || [];
-      state.categorias = data.categorias;
-      state.regras = data.regras || [];
-      state.orcamentos = data.orcamentos || {};
-      state.fixasOcultas = data.fixasOcultas || [];
-      state.pessoas = data.pessoas || [];
-      state.fPessoas = [];
-      state.lancamentos = data.lancamentos;
-
-      // Cópia de versão antiga (categorias sem origem): mesma migração de quando o app atualiza.
-      // Cópia recente não passa por ela (reescreveria descrições que ela pode ter editado).
-      if (state.lancamentos.some(tx => tx.catId && !tx.catOrigem)) aplicarMigracao();
-      conciliarTransferencias();
-      for (const c of state.contas) {
-        recalcularSaldoInicialPorExtrato(c);
-      }
-
-      try {
-        await gravarTudo(state);
-      } catch {
-        Object.assign(state, antes);
-        state.exemplo = eraExemplo;
-        toast('Não foi possível restaurar a cópia; nada foi alterado');
-        return;
-      }
-
-      treinarIA();
-      // Quem restaurou acabou de usar uma cópia: o aviso de "última cópia" não dispara logo em seguida
-      // (a data fica no localStorage, que não vai junto na cópia).
-      localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
-      // Escolheu a cópia errada: dá para voltar ao que estava no aparelho
-      const desfazer = eraExemplo ? null : {
+      await gravarTudo(state);
+    } catch {
+      Object.assign(state, antes);
+      state.exemplo = eraExemplo;
+      toast('Não foi possível gravar a cópia; nada foi alterado');
+      return null;
+    }
+    treinarIA();
+    // Escolheu a cópia errada: dá para voltar ao que estava no aparelho
+    return {
+      acao: eraExemplo ? null : {
         texto: 'Desfazer',
         fn: async () => {
           try {
@@ -4129,15 +4067,112 @@
           Object.assign(state, antes);
           state.fPessoas = [];
           treinarIA();
-          toast('Restauração desfeita');
+          toast('Cópia desfeita');
           render();
         }
-      };
-      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`, desfazer);
-      irPara('painel');
+      }
+    };
+  }
+
+  async function lerCopia(file) {
+    let data;
+    try {
+      data = JSON.parse(await file.text());
     } catch {
       toast('Não foi possível ler o arquivo de cópia');
+      return null;
     }
+    const valida = validarBackup(data);
+    if (!valida.ok) {
+      toast(valida.erro);
+      return null;
+    }
+    return data;
+  }
+
+  /** Junta a cópia de outro aparelho (do celular dela, por exemplo) com o que já está aqui, sem duplicar. */
+  async function juntarBackup(file) {
+    const data = await lerCopia(file);
+    if (!data) return;
+    const base = state.exemplo ? { categorias: state.categorias } : state;
+    const { dados, resumo } = juntarCopia(base, data);
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+    const extras = [
+      resumo.contasNovas && plural(resumo.contasNovas, 'conta nova', 'contas novas'),
+      resumo.categoriasNovas && plural(resumo.categoriasNovas, 'categoria nova', 'categorias novas'),
+      resumo.pessoasNovas && plural(resumo.pessoasNovas, 'pessoa nova', 'pessoas novas'),
+      resumo.regrasNovas && plural(resumo.regrasNovas, 'regra nova', 'regras novas')
+    ].filter(Boolean);
+    if (!resumo.novos && !extras.length) {
+      toast('Nada novo nessa cópia: tudo já está aqui');
+      return;
+    }
+    const confirmou = await new Promise(resolve => {
+      let respondeu = false;
+      abrirModal({
+        titulo: 'Juntar cópia?',
+        desc: `Da cópia "${file.name}" entram ${plural(resumo.novos, 'lançamento novo', 'lançamentos novos')}` +
+          `${resumo.repetidos ? ` (${plural(resumo.repetidos, 'já estava aqui e fica', 'já estavam aqui e ficam')} de fora)` : ''}` +
+          `${extras.length ? `, ${extras.join(', ')}` : ''}. Nada do que está aqui é apagado ou alterado.`,
+        html: '',
+        okTexto: 'Juntar',
+        onOk: () => { respondeu = true; resolve(true); },
+        onCancel: () => { respondeu = true; resolve(false); }
+      });
+      $('#dlg').addEventListener('close', () => { if (!respondeu) resolve(false); }, { once: true });
+    });
+    if (!confirmou) return;
+    const desfazer = await trocarDados(dados);
+    if (!desfazer) return;
+    toast(`Cópia juntada: ${plural(resumo.novos, 'lançamento novo', 'lançamentos novos')}`, desfazer.acao);
+    irPara('painel');
+  }
+
+  async function restaurarBackup(file) {
+    const data = await lerCopia(file);
+    if (!data) return;
+    // Restaurar troca tudo o que está no app: confirma antes (escolher o arquivo errado apagaria os dados)
+    const atuais = state.exemplo ? 0 : state.lancamentos.length;
+    // De quando é a cópia e o que tem nela, para ela reconhecer o arquivo certo
+    const quando = data.exportadoEm ? new Date(data.exportadoEm) : null;
+    const quandoTxt = quando && !isNaN(quando)
+      ? `${quando.toLocaleDateString('pt-BR')} às ${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+      : 'data desconhecida';
+    const nCats = data.categorias.length;
+    const nSubs = data.categorias.reduce((a, c) => a + ((c.subs || []).length), 0);
+    const resumo = `Cópia de ${quandoTxt}: ${data.lancamentos.length} lançamentos, ${nCats} categorias e ${nSubs} subcategorias.`;
+    // Categorias e subcategorias que estão aqui e sumiriam com a cópia (sinal de cópia mais antiga)
+    const nomesDe = cats => new Set(cats.flatMap(c => [norm(c.nome), ...(c.subs || []).map(x => `${norm(c.nome)} > ${norm(x.nome)}`)]));
+    const naCopia = nomesDe(data.categorias);
+    const somem = state.exemplo ? [] : state.categorias.flatMap(c => [
+      ...(naCopia.has(norm(c.nome)) ? [] : [c.nome]),
+      ...(c.subs || []).filter(x => !naCopia.has(`${norm(c.nome)} > ${norm(x.nome)}`) && naCopia.has(norm(c.nome))).map(x => `${c.nome} > ${x.nome}`)
+    ]);
+    const avisos = [];
+    if (atuais > data.lancamentos.length) avisos.push(`O app tem ${atuais} lançamentos agora e a cópia tem ${data.lancamentos.length}: pode ser uma cópia mais antiga.`);
+    if (somem.length) avisos.push(`Estas categorias estão aqui e não estão na cópia (vão sumir): ${somem.slice(0, 6).join(', ')}${somem.length > 6 ? '…' : ''}.`);
+    if (atuais || somem.length) {
+      const confirmou = await new Promise(resolve => {
+        let respondeu = false;
+        abrirModal({
+          titulo: 'Restaurar cópia?',
+          desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Logo depois dá para desfazer por alguns segundos.`,
+          html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
+          okTexto: 'Restaurar',
+          onOk: () => { respondeu = true; resolve(true); },
+          onCancel: () => { respondeu = true; resolve(false); }
+        });
+        $('#dlg').addEventListener('close', () => { if (!respondeu) resolve(false); }, { once: true });
+      });
+      if (!confirmou) return;
+    }
+    const desfazer = await trocarDados(data);
+    if (!desfazer) return;
+    // Quem restaurou acabou de usar uma cópia: o aviso de "última cópia" não dispara logo em seguida
+    // (a data fica no localStorage, que não vai junto na cópia).
+    localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
+    toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`, desfazer.acao);
+    irPara('painel');
   }
 
   function exportarCSV() {
@@ -4465,6 +4500,11 @@
     $('#bkRestaurar').onchange = e => {
       const f = e.target.files && e.target.files[0];
       if (f) restaurarBackup(f);
+      e.target.value = '';
+    };
+    $('#bkJuntar').onchange = e => {
+      const f = e.target.files && e.target.files[0];
+      if (f) juntarBackup(f);
       e.target.value = '';
     };
     $('#csvExport').onclick = exportarCSV;

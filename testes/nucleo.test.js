@@ -213,4 +213,7 @@ test('recorrentes: mês fechado, nova com mês incompleto, oscilação pequena',
   assert.equal(aula.nova, true);
   assert.equal(aula.valor, 200);
   assert.deepEqual(dez.itens.find(x => x.desc === 'Jornal').aumento, { de: 27, para: 30.9 });
+  // Histórico que já varia mais que 3% entre os extremos não é preço estável
+  const gas = mk('Gas', [['2026-09-08', -97.5], ['2026-10-08', -100], ['2026-11-08', -102.6], ['2026-12-08', -110]]);
+  assert.equal(N.recorrentes([velho, ...gas], { ate: '2026-12-10', chave: t => t.desc }).itens[0].aumento, null);
 });

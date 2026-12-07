@@ -288,7 +288,7 @@
       const i = totais.findIndex(t => !perto(t, totais[0]));
       const antes = i > 0 ? totais.slice(i) : [];
       const subiu = i > 0 && i <= 2 && totais.slice(0, i).every(t => perto(t, totais[0])) &&
-        antes.every(t => perto(t, antes[0])) && totais[0] - antes[0] >= Math.max(1, antes[0] * 0.03);
+        perto(Math.max(...antes), Math.min(...antes)) && totais[0] - antes[0] >= Math.max(1, antes[0] * 0.03);
       itens.push({
         chave: k,
         desc: ultimo.desc,

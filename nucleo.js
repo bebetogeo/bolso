@@ -232,6 +232,7 @@
       if (!ehObjeto(m) || typeof m.id !== 'string' || !m.id || typeof m.nome !== 'string' || !(Number(m.alvo) > 0)) {
         return { ok: false, erro: 'Cópia corrompida: meta sem nome ou valor' };
       }
+      if (m.prazo && !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.prazo)) delete m.prazo;
     }
     return { ok: true };
   }

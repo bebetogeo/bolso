@@ -293,7 +293,8 @@
           const b = bancoENumero(x);
           return cartao(x) && b.banco && Number(b.banco) === Number(bn.banco) && mesmoNumeroConta(b.numero, bn.numero);
         }))
-        || d.contas.find(x => cartao(x) && !(bancoENumero(x).banco && bancoENumero(x).numero) && mesmosLanc(x));
+        // Sem banco e número dos dois lados (conta de CSV numa cópia, de OFX na outra): pelos lançamentos em comum
+        || d.contas.find(x => cartao(x) && !(bn.banco && bn.numero && bancoENumero(x).banco && bancoENumero(x).numero) && mesmosLanc(x));
       if (igual) {
         mapaConta[ct.id] = igual.id;
         if (!igual.codBanco && ct.codBanco) igual.codBanco = ct.codBanco;

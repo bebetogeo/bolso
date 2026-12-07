@@ -266,7 +266,8 @@
 
     const itens = [];
     for (const [k, g] of grupos) {
-      let meses = janela.filter(m => g.has(m));
+      const todos = janela.filter(m => g.has(m));
+      let meses = todos;
       if (!g.has(janela[0]) && !g.has(janela[1])) continue;
       const noMes = g.has(ym);
       // Paga duas vezes por mês e só a primeira saiu: o mês atual ainda não está completo, vale o anterior
@@ -298,9 +299,9 @@
         valor: totais[0],
         dia: Number(ultimo.data.slice(8, 10)),
         noMes,
-        meses: meses.length,
+        meses: todos.length,
         aumento: subiu ? { de: antes[0], para: totais[0] } : null,
-        nova: temHistorico && meses.length === 2 && g.has(janela[0]) && g.has(janela[1])
+        nova: temHistorico && todos.length === 2 && g.has(janela[0]) && g.has(janela[1])
       });
     }
     itens.sort((a, b) => b.valor - a.valor);

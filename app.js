@@ -4265,7 +4265,7 @@
     const avisos = [];
     if (atuais > data.lancamentos.length) avisos.push(`O app tem ${atuais} lançamentos agora e a cópia tem ${data.lancamentos.length}: pode ser uma cópia mais antiga.`);
     if (somem.length) avisos.push(`Estas categorias estão aqui e não estão na cópia (vão sumir): ${somem.slice(0, 6).join(', ')}${somem.length > 6 ? '…' : ''}.`);
-    if (atuais || somem.length) {
+    if (atuais || somem.length || (!state.exemplo && state.metas.length)) {
       const confirmou = await new Promise(resolve => {
         let respondeu = false;
         abrirModal({

@@ -180,3 +180,20 @@ test('recorrentes: sem histórico antigo nada é "nova"; mês anterior olha só 
   assert.equal(r.itens[0].nova, false);
   assert.equal(N.recorrentes(tx, { ate: '2026-11-30', chave: t => t.desc }).itens.length, 0);
 });
+
+test('recorrentes: casos da revisão (mediana, reajuste de 3%, duas vezes por mês)', () => {
+  const mk = (desc, pares) => pares.map(([data, valor], i) => ({ id: `${desc}${i}`, desc, data, valor }));
+  const tx = [
+    ...mk('Academia', [['2026-09-05', -50], ['2026-10-05', -50], ['2026-11-05', -75], ['2026-12-05', -75]]),
+    ...mk('Spotify', [['2026-09-10', -40], ['2026-10-10', -40], ['2026-11-10', -40], ['2026-12-03', -41.21]]),
+    ...mk('Diarista', [['2026-09-02', -200], ['2026-09-16', -200], ['2026-10-02', -200], ['2026-10-16', -200],
+      ['2026-11-02', -200], ['2026-11-16', -200], ['2026-12-02', -200]])
+  ];
+  const r = N.recorrentes(tx, { ate: '2026-12-07', chave: t => t.desc });
+  const por = Object.fromEntries(r.itens.map(x => [x.desc, x]));
+  assert.ok(por.Academia);
+  assert.deepEqual(por.Spotify.aumento, { de: 40, para: 41.21 });
+  assert.equal(por.Diarista.valor, 400);
+  assert.equal(por.Diarista.noMes, true);
+  assert.equal(por.Diarista.txId, 'Diarista6');
+});

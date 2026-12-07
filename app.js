@@ -497,7 +497,7 @@
   };
   function casaRegra(alvo, texto, inteira, daUsuaria = false, bruto = '') {
     const t = norm(texto).replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
-    // Regra dela casa pelo começo da palavra ("MARCOS AZEV" pega "MARCOS AZEVEDO", que o banco corta),
+    // Regra dela casa pelo começo da palavra ("CARLOS EDU" pega "CARLOS EDUARDO", que o banco corta),
     // mas regra de uma palavra só e curta (até 4 letras) tem de ser a palavra inteira: "PAO" não pega "PAOLO".
     const curta = x => daUsuaria && !x.includes(' ') && x.length <= 4;
     const casa = x => Boolean(x) && alvo.includes(` ${x}${inteira || curta(x) ? ' ' : ''}`);
@@ -512,7 +512,7 @@
   const tipoCombina = (cat, valor) => cat.tipo === 'mov' || (valor < 0 ? cat.tipo === 'gasto' : cat.tipo === 'receita');
 
   /*
-   * Faixa de valor e nome da regra (opcionais, DECISOES.md item 25). Ex.: "PIX JOSEFINA" de R$ 1.000 a
+   * Faixa de valor e nome da regra (opcionais, DECISOES.md item 25). Ex.: "PIX FULANA" de R$ 1.000 a
    * R$ 2.000 é Moradia > Aluguel e aparece como "Aluguel"; o mesmo Pix de R$ 50 segue outra regra.
    */
   const temFaixa = r => r.min != null || r.max != null;
@@ -1673,7 +1673,7 @@
   const getPessoa = id => state.pessoas.find(p => p.id === id) || null;
   const nomesPessoas = ids => (ids || []).map(getPessoa).filter(Boolean).map(p => p.nome).join(', ');
   // Parte de cada pessoa num lançamento (ou regra): partes = { idDaPessoa: percentual }. Sem parte, é tudo dela.
-  // Ex.: boleto da Unimed com a mensalidade da usuária e a do João → João 45%.
+  // Ex.: boleto da Unimed com a mensalidade da mãe e a do filho → filho 45%.
   const fmtPct = v => `${String(Math.round(v * 10) / 10).replace('.', ',')}%`;
   const fracaoPessoa = (tx, id) => { const p = tx.partes && tx.partes[id]; return Number.isFinite(p) ? p / 100 : 1; };
   const rotuloPessoa = (tx, id) => {
@@ -2963,7 +2963,7 @@
         if (casaRegra(textoBusca(desc), junto, false, true, desc)) s = junto;
       }
     }
-    // O banco às vezes corta o nome ("MARCOS AZEV" e "MARCOS AZEVEDO"): se já há no app a forma cortada,
+    // O banco às vezes corta o nome ("CARLOS EDU" e "CARLOS EDUARDO"): se já há no app a forma cortada,
     // sugere ela, que pega as duas. Só com o mesmo sentido, nome com 8+ letras e última palavra com 3+.
     const sinal = tx ? Math.sign(tx.valor) : 0;
     let melhor = s;

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bolso · medir o esforço</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 16px; background: Canvas; color: CanvasText; }
+    .mut { opacity: .7; } table { border-collapse: collapse; } td, th { padding: 2px 10px; text-align: right; } th:first-child, td:first-child { text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>Quantos toques por mês?</h1>
+  <p class="mut">Escolha uma cópia de segurança do Bolso (.json). A página refaz a história como se a pessoa começasse do zero:
+    importa mês a mês, deixa o app classificar sozinho e responde o resto com a categoria que está na cópia.
+    Conta 1 toque quando a categoria certa está nos botões, 3 quando precisa abrir "Outra…", e 3 para cada conserto.
+    O arquivo é lido só neste navegador; nada é enviado.</p>
+  <input type="file" id="arq" accept=".json,application/json">
+  <div id="saida"></div>
+  <script src="modo-teste.js"></script>
+  <script src="../dados-padrao.js"></script>
+  <script src="../nucleo.js"></script>
+  <script src="../util.js"></script>
+  <script src="../classificador.js"></script>
+  <script src="../sugestoes.js"></script>
+  <script src="../extrato-pdf.js"></script>
+  <script src="../app.js"></script>
+  <script src="medir-esforco.js"></script>
+</body>
+</html>

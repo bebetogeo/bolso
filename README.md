@@ -37,6 +37,8 @@ Não precisa de `npm install`: os testes usam só o Node. Rodam também no GitHu
 
 Sem Node, com o servidor local ligado: `testes/rodar.html` (testes do app) e `testes/nucleo-no-navegador.html` (os mesmos do `npm test`).
 
+`testes/medir-esforco.html` mede quantos toques por mês uma pessoa precisaria para classificar tudo, a partir de uma cópia de segurança (lida só no navegador). É a medida usada para decidir mudanças na classificação.
+
 ## Publicar uma versão nova
 
 Basta enviar os arquivos alterados. O app abre pela cópia guardada no aparelho e se atualiza em segundo plano: a versão nova aparece na abertura seguinte.

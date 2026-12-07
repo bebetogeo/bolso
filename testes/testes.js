@@ -314,6 +314,33 @@
     localStorage.removeItem('bolso-auto-repeticao');
   }
 
+  secao('Menos toques: Pix genérico, botões com subcategoria, grupo de Pix (DECISOES 30)');
+  {
+    zerar();
+    igual('Pix para pessoa sem regra não entra sozinho em "Pix e transferências"',
+      B.classificarNaImportacao('JOSEFINA SOUZA · Pix - Enviado', -80, B.indiceRepeticao()), null);
+    const chipsPix = B.sugerirChipsTriagem(tx('2026-02-01', -80, 'JOSEFINA SOUZA · Pix - Enviado'));
+    conferir('…mas "Pix e transferências" continua como sugestão nos botões', chipsPix.some(c => c.catId === 'pix'), JSON.stringify(chipsPix));
+    igual('OMINT SEGUROS é seguro de vida, não plano de saúde', B.classificarPorRegra('OMINT SEGUROS S A PAGAMENTO DE BOLETO', -300)?.subId, 'vida');
+    igual('OMINT sozinho continua plano de saúde', B.classificarPorRegra('OMINT SAUDE PAGAMENTO DE BOLETO', -900)?.subId, 'plano');
+
+    zerar();
+    B.state.lancamentos.push(...['03', '10', '17', '24'].map((dd, i) =>
+      tx(`2026-01-${dd}`, -30 - i, `LUGAR ${i} · Compra com Cartão`, { catId: 'alimentacao', subId: 'restaurante', catOrigem: 'usuario' })));
+    B.treinarIA();
+    const chips = B.sugerirChipsTriagem(tx('2026-02-01', -35, 'LUGAR NOVO · Compra com Cartão'));
+    conferir('Botão já vem com a subcategoria mais usada (Restaurante)', chips.some(c => c.catId === 'alimentacao' && c.subId === 'restaurante'), JSON.stringify(chips));
+
+    zerar();
+    const p1 = tx('2026-03-01', -100, 'PAOLO SOUZA · Pix - Enviado', { catId: 'lazer', subId: '', catOrigem: 'usuario' });
+    const p2 = tx('2026-03-08', -110, 'PAOLO SOUZA · Pix - Enviado');
+    const p3 = tx('2026-03-15', -600, 'PAOLO SOUZA · Pix - Enviado');
+    const p4 = tx('2026-03-20', -100, 'CARLOS EDU · Pix - Enviado');
+    B.state.lancamentos.push(p1, p2, p3, p4);
+    const g = B.grupoPix(p1).map(x => x.id);
+    igual('Classificar um Pix leva junto só o da mesma pessoa com valor parecido', g, [p2.id]);
+  }
+
   secao('Segurança e organização');
   conferir('Limites da vaquinha não podem ser mudados por engano (POLITICA congelada)', Object.isFrozen(B.POLITICA) && Object.isFrozen(B.POLITICA.vaquinha));
   try {

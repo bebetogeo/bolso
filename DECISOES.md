@@ -38,6 +38,11 @@ Formato: **decisão** — por quê — onde está / como é garantido.
     — Medido com um ano de lançamentos reais, refeito em ordem de data: 539 de 540 certos. Das 195 classificações feitas à mão, pegaria 14 (13 certas): as regras já cobrem quase toda repetição; o ganho é em Pix para pessoas, que não viram regra.
     — O que a repetição classificou não ensina nada (nem o aprendizado, nem a própria repetição), para um erro não se espalhar sozinho.
     — Medido e não adotado: pedaços de palavra no aprendizado (sugere em mais lançamentos, mas erra mais: 71% contra 78% de acerto) e tirar a pista dobrada (mesmo resultado). A confiança do Naive Bayes não separa acerto de erro (79% contra 78% com corte em 0,8), então não serve de filtro.
+30. **A medida é toques por mês, não % de acerto** (`testes/medir-esforco.html`: refaz uma cópia de segurança mês a mês, como se ela começasse do zero, e conta 1 toque quando a categoria certa está nos botões, 3 quando precisa de "Outra…" e 3 por conserto). Com um ano de dados reais, de 53 para 41 toques por mês:
+    - **A regra genérica "Pix enviado → Pix e transferências" não classifica sozinha** (`classificarPorRegra` só usa as genéricas com `comGenericas`, que só a sugestão ✦ passa). Errava 99 vezes e acertava 29; consertos foram de 7,7 para 1,1 por mês.
+    - **Os botões rápidos trazem a subcategoria** (os 3 mais usados por subcategoria no mesmo tipo e faixa de valor). 78 de 143 perguntas caras tinham a categoria certa no botão, mas não a subcategoria.
+    - **Classificar um Pix para pessoa leva junto os outros Pix sem categoria para ela com valor parecido** (80% a 125%, `mesmoGrupo`, `grupoPix`), com Desfazer. Valor bem diferente fica de fora (o mesmo Pix pode ser aluguel ou outra coisa).
+31. **Medido e não adotado (dezembro de 2026):** classificar sozinho pela confiança do aprendizado. "Pureza" (a palavra decisiva sempre levou àquela categoria) com "apoio" de 3+ exemplos acerta 99%, mas esses casos já são pegos por regra e repetição: ganho de 0,4 toque por mês. Esconder a ✦ quando a pureza é baixa piora (a ✦ fraca ainda acerta metade). Agrupar todo lançamento de mesmo nome (não só Pix) quase não muda: as regras já levam os parecidos.
 
 ## Vaquinha e devolução
 

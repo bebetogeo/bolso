@@ -211,8 +211,18 @@
     return { key, vezes: h.length };
   }
 
+  /**
+   * Mesmo Pix para a mesma pessoa, com valor parecido (de 80% a 125%): quando ela classifica um, os outros
+   * sem categoria vão junto (DECISOES.md, item 30). Valor bem diferente pode ser outra coisa e fica de fora.
+   */
+  function mesmoGrupo(a, b) {
+    if (chaveRepeticao(a) !== chaveRepeticao(b)) return false;
+    const va = Math.abs(Number(a.valor) || 0), vb = Math.abs(Number(b.valor) || 0);
+    return vb >= va * 0.8 && vb <= va * 1.25;
+  }
+
   g.BolsoIA = {
     norm, tokens, pistas, treinar, prever, textoRegra, botoes, limparPrefixos, semPrefixoRegra,
-    MINIMO_REPETICAO, indiceRepeticao, porRepeticao
+    MINIMO_REPETICAO, indiceRepeticao, porRepeticao, mesmoGrupo
   };
 })(typeof window !== 'undefined' ? window : globalThis);

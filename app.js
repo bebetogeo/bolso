@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.14.0';
+  const VERSAO = '2.15.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -417,7 +417,11 @@
       .map(tx => ({ desc: tx.descHash || tx.desc, valor: tx.valor, key: tx.subId ? `${tx.catId}:${tx.subId}` : tx.catId })));
   }
 
-  /** Regras dela e embutidas; depois a repetição; por último as regras genéricas ("Pix enviado"). */
+  /**
+   * Regras dela e embutidas; depois a repetição. A regra genérica "Pix enviado → Pix e transferências" não entra
+   * aqui (DECISOES.md, item 30): nos dados reais ela errava 99 vezes e acertava 29, e cada erro custava um conserto.
+   * Ela continua como sugestão ✦ nos botões (classificar).
+   */
   function classificarNaImportacao(desc, valor, indice) {
     const porRegra = classificarPorRegra(desc, valor, false);
     if (porRegra) return porRegra;
@@ -429,7 +433,7 @@
         return { catId, subId, origem: 'repeticao' };
       }
     }
-    return classificarPorRegra(desc, valor);
+    return null;
   }
 
   /** Treina com o que ela classificou (ou veio de regra); as sugestões nunca treinam a si mesmas. */
@@ -576,8 +580,11 @@
     return { ...(min != null ? { min } : {}), ...(max != null ? { max } : {}), ...(nome ? { nome } : {}) };
   }
 
-  /** Regras dela, Pix para a própria titular e regras embutidas. Não chuta: devolve null se nada casar. */
-  function classificarPorRegra(desc, valor, comGenericas = true) {
+  /**
+   * Regras dela, Pix para a própria titular e regras embutidas. Não chuta: devolve null se nada casar.
+   * comGenericas: também a regra genérica de Pix enviado, só para a sugestão dos botões (item 30).
+   */
+  function classificarPorRegra(desc, valor, comGenericas = false) {
     const alvo = textoBusca(desc);
     for (const r of regrasEmOrdem()) {
       const c = getCat(r.catId);
@@ -618,7 +625,7 @@
       const c = getCat(key.split(':')[0]);
       return Boolean(c) && tipoCombina(c, valor);
     });
-    if (!p) return classificarPorRegra(desc, valor);
+    if (!p) return classificarPorRegra(desc, valor, true);
     const [catId, subId = ''] = p.key.split(':');
     return { catId, subId, origem: 'ia' };
   }
@@ -1950,10 +1957,22 @@
       const c = getCat(cid);
       return Boolean(c) && c.tipo !== 'mov' && tipoCombina(c, tx.valor) && (c.id !== 'pix' || / PIX /.test(textoBusca(tx.desc)));
     };
-    const ordem = BolsoIA.botoes(state.iaEx || [], { desc: tx.desc, valor: tx.valor, cartao: ehCartao(tx.contaId) }, serve);
+    const ex = state.iaEx || [];
+    const alvo = { desc: tx.desc, valor: tx.valor, cartao: ehCartao(tx.contaId) };
+    const nomeChip = (cid, sid) => {
+      const c = getCat(cid);
+      const s = sid && (c.subs || []).find(x => x.id === sid);
+      return s ? s.nome : c.nome;
+    };
+    // Os botões já trazem a subcategoria (DECISOES.md, item 30): quase tudo é classificado por subcategoria,
+    // e um botão só com "Alimentação" custava abrir "Outra…" para escolher "Restaurante".
+    const ordemSub = BolsoIA.botoes(ex.map(x => ({ ...x, catId: x.key })), alvo, k => {
+      const [cid, sid = ''] = k.split(':');
+      return serve(cid) && (!sid || (getCat(cid).subs || []).some(s => s.id === sid));
+    });
+    for (const k of ordemSub) { if (chips.length >= 3) break; const [cid, sid = ''] = k.split(':'); add(cid, sid, nomeChip(cid, sid), 'qchip'); }
     // sem histórico ainda: as categorias na ordem da lista
-    for (const c of state.categorias) if (!ordem.includes(c.id) && serve(c.id)) ordem.push(c.id);
-    for (const cid of ordem) { if (chips.length >= 3) break; add(cid, '', getCat(cid).nome, 'qchip'); }
+    for (const c of state.categorias) { if (chips.length >= 3) break; if (serve(c.id)) add(c.id, '', c.nome, 'qchip'); }
     return chips;
   }
 
@@ -2116,8 +2135,9 @@
           tx.subId = btn.dataset.qsub || '';
           tx.catOrigem = 'usuario';
           await dbPutLanc(tx);
-          // Pix para uma pessoa: só este (para os parecidos, ela abre o lançamento e marca o tique)
-          const outros = ehPixParaPessoa(tx) ? 0
+          // Pix para uma pessoa não vira regra; vão junto só os outros Pix sem categoria para a mesma pessoa,
+          // com valor parecido (item 30). Para os demais, ela abre o lançamento e marca o tique.
+          const outros = ehPixParaPessoa(tx) ? await classificarGrupoPix(tx, antes)
             : await criarRegraEAplicar(sugerirTextoRegra(tx.desc, tx), tx.catId, tx.subId, tx, [], {}, antes);
           treinarIA();
           render();
@@ -3495,6 +3515,19 @@
   }
 
   /** Volta os lançamentos e as regras ao que eram antes de salvar (botão Desfazer do aviso). */
+  /** Outros Pix sem categoria para a mesma pessoa e com valor parecido recebem a categoria de tx. */
+  async function classificarGrupoPix(tx, antes) {
+    const grupo = grupoPix(tx);
+    for (const x of grupo) {
+      if (!antes.has(x.id)) antes.set(x.id, JSON.parse(JSON.stringify(x)));
+      Object.assign(x, { catId: tx.catId, subId: tx.subId || '', catOrigem: 'usuario' });
+    }
+    if (grupo.length) await dbPutLanc(grupo);
+    return grupo.length;
+  }
+  const grupoPix = tx => state.lancamentos.filter(x => x !== tx && !x.catId && x.catOrigem !== 'usuario'
+    && ehPixParaPessoa(x) && BolsoIA.mesmoGrupo({ desc: tx.descHash || tx.desc, valor: tx.valor }, { desc: x.descHash || x.desc, valor: x.valor }));
+
   async function desfazerEdicao(antes, regrasAntes) {
     const mud = [];
     const contas = new Set();
@@ -4742,7 +4775,8 @@
     window.BolsoTeste = {
       state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, nomeExibido, casaFaixa, mesDe, resumoAno, aplicarVaquinha, valorLiquidoEntrada, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
-      somaExata, nomeDaTransf, chaveRemetente, indiceRepeticao, classificarNaImportacao
+      somaExata, nomeDaTransf, chaveRemetente, indiceRepeticao, classificarNaImportacao,
+      sugerirChipsTriagem, treinarIA, sugerirTextoRegra, ehPixParaPessoa, parecidosComRegra, grupoPix
     };
     return;
   }

@@ -176,5 +176,43 @@
     return ordem;
   }
 
-  g.BolsoIA = { norm, tokens, pistas, treinar, prever, textoRegra, botoes, limparPrefixos, semPrefixoRegra };
+  /*
+   * Classificar sozinho o que se repete (DECISOES.md, item 29). Só quando a mesma loja ou pessoa
+   * (o nome que viraria regra) já apareceu MINIMO_REPETICAO vezes ou mais, no mesmo sentido, sempre com a
+   * mesma categoria. Uma vez diferente basta para não arriscar. Pix ainda precisa ter valor perto dos
+   * anteriores (o mesmo Pix para a mesma pessoa pode ser aluguel ou outra coisa).
+   * Medido com um ano de lançamentos reais, refeito em ordem de data: 99,8% de acerto.
+   */
+  const MINIMO_REPETICAO = 3;
+  const chaveRepeticao = tx => `${textoRegra(tx.desc, 2)}|${tx.valor > 0 ? '+' : '-'}`;
+
+  /** historico: [{ desc, valor, key }] já classificados (por ela ou por regra). */
+  function indiceRepeticao(historico) {
+    const idx = new Map();
+    for (const h of historico) {
+      const k = chaveRepeticao(h);
+      if (!idx.has(k)) idx.set(k, []);
+      idx.get(k).push(h);
+    }
+    return idx;
+  }
+
+  /** Devolve { key, vezes } ou null. */
+  function porRepeticao(indice, tx, minimo = MINIMO_REPETICAO) {
+    const h = indice.get(chaveRepeticao(tx));
+    if (!h || h.length < minimo) return null;
+    const key = h[0].key;
+    if (h.some(x => x.key !== key)) return null;
+    if (/^#tipo:pix/.test(pistas(tx)[0])) {
+      const vs = h.map(x => Math.abs(Number(x.valor) || 0));
+      const v = Math.abs(Number(tx.valor) || 0);
+      if (v < Math.min(...vs) * 0.8 || v > Math.max(...vs) * 1.25) return null;
+    }
+    return { key, vezes: h.length };
+  }
+
+  g.BolsoIA = {
+    norm, tokens, pistas, treinar, prever, textoRegra, botoes, limparPrefixos, semPrefixoRegra,
+    MINIMO_REPETICAO, indiceRepeticao, porRepeticao
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

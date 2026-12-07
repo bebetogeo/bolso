@@ -277,6 +277,43 @@
   }
 
   /* ---------- Segurança ---------- */
+  secao('Classificar sozinho o que se repete (DECISOES 29)');
+  {
+    zerar();
+    const restaurante = (d, v) => tx(d, v, 'ESTRELA DO ZECA · Compra com Cartão', { catId: 'alimentacao', subId: 'restaurante', catOrigem: 'usuario' });
+    B.state.lancamentos.push(restaurante('2026-01-03', -40), restaurante('2026-01-10', -52));
+    const novo = { desc: 'ESTRELA DO ZECA · Compra com Cartão', valor: -47 };
+    igual('2 vezes ainda não basta', B.classificarNaImportacao(novo.desc, novo.valor, B.indiceRepeticao()), null);
+    B.state.lancamentos.push(restaurante('2026-01-17', -38));
+    igual('3 vezes na mesma categoria: classifica, marcado como repetição',
+      B.classificarNaImportacao(novo.desc, novo.valor, B.indiceRepeticao()), { catId: 'alimentacao', subId: 'restaurante', origem: 'repeticao' });
+    igual('Não vale para entrada com o mesmo nome', B.classificarNaImportacao(novo.desc, 47, B.indiceRepeticao()), null);
+    B.state.lancamentos.push(tx('2026-01-20', -60, 'ESTRELA DO ZECA · Compra com Cartão', { catId: 'lazer', subId: '', catOrigem: 'usuario' }));
+    igual('Uma vez em outra categoria: não arrisca', B.classificarNaImportacao(novo.desc, novo.valor, B.indiceRepeticao()), null);
+
+    zerar();
+    const pix = (d, v) => tx(d, v, 'PAOLO SOUZA · Pix - Enviado', { catId: 'moradia', subId: '', catOrigem: 'usuario' });
+    B.state.lancamentos.push(pix('2026-01-05', -150), pix('2026-02-05', -160), pix('2026-03-05', -150));
+    igual('Pix para a mesma pessoa com valor parecido: classifica',
+      B.classificarNaImportacao('PAOLO SOUZA · Pix - Enviado', -155, B.indiceRepeticao()), { catId: 'moradia', subId: '', origem: 'repeticao' });
+    const outroValor = B.classificarNaImportacao('PAOLO SOUZA · Pix - Enviado', -900, B.indiceRepeticao());
+    conferir('Pix para a mesma pessoa com valor bem diferente: não usa a repetição', !outroValor || outroValor.origem !== 'repeticao', JSON.stringify(outroValor));
+
+    zerar();
+    B.state.lancamentos.push(...['01', '08', '15'].map(dd => tx(`2026-01-${dd}`, -20, 'ESTRELA DO ZECA · Compra com Cartão', { catId: 'alimentacao', subId: 'restaurante', catOrigem: 'repeticao' })));
+    igual('O que a repetição classificou não conta como repetição (não se reforça sozinha)',
+      B.classificarNaImportacao('ESTRELA DO ZECA · Compra com Cartão', -20, B.indiceRepeticao()), null);
+
+    zerar();
+    B.state.lancamentos.push(...['01', '08', '15'].map(dd => tx(`2026-01-${dd}`, -20, 'ESTRELA DO ZECA · Compra com Cartão', { catId: 'alimentacao', subId: 'restaurante', catOrigem: 'usuario' })));
+    B.state.regras = [{ id: 'r1', texto: 'ESTRELA DO ZECA', catId: 'lazer', subId: '' }];
+    igual('Regra dela vem antes da repetição', B.classificarNaImportacao('ESTRELA DO ZECA · Compra com Cartão', -20, B.indiceRepeticao()).origem, 'regra');
+    localStorage.setItem('bolso-auto-repeticao', '0');
+    B.state.regras = [];
+    igual('Desligado em Ajustes: não classifica pela repetição', B.indiceRepeticao(), null);
+    localStorage.removeItem('bolso-auto-repeticao');
+  }
+
   secao('Segurança e organização');
   conferir('Limites da vaquinha não podem ser mudados por engano (POLITICA congelada)', Object.isFrozen(B.POLITICA) && Object.isFrozen(B.POLITICA.vaquinha));
   try {

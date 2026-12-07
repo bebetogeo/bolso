@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.13.0';
+  const VERSAO = '2.14.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -191,7 +191,7 @@
     }
     // Conserta o que uma regra classificou com categoria do sentido errado (entrada em categoria de gasto)
     for (const tx of state.lancamentos) {
-      const c = tx.catOrigem === 'regra' && getCat(tx.catId);
+      const c = (tx.catOrigem === 'regra' || tx.catOrigem === 'repeticao') && getCat(tx.catId);
       if (c && !tipoCombina(c, tx.valor)) {
         Object.assign(tx, { catId: '', subId: '', catOrigem: '' });
         mudados.add(tx);
@@ -402,8 +402,35 @@
   const tokenizar = desc => BolsoIA.tokens(desc);
 
   // Origem da categoria de um lançamento: 'usuario' (ela escolheu), 'regra' (regra dela ou embutida),
+  // 'repeticao' (classificado sozinho: mesma loja ou pessoa sempre na mesma categoria, item 29),
   // 'auto' (transferência conciliada pelo app) ou 'antigo' (veio de versão anterior, origem desconhecida).
+  // 'repeticao' não ensina nada: nem o aprendizado, nem a própria repetição (não se reforça sozinha).
   const ORIGENS_CONFIAVEIS = new Set(['usuario', 'regra']);
+
+  const autoRepeticaoLigado = () => localStorage.getItem('bolso-auto-repeticao') !== '0';
+
+  /** Índice da repetição com o que ela já classificou (ou regra classificou), sem transferências. */
+  function indiceRepeticao() {
+    if (!autoRepeticaoLigado()) return null;
+    return BolsoIA.indiceRepeticao(state.lancamentos
+      .filter(tx => tx.catId && ORIGENS_CONFIAVEIS.has(tx.catOrigem) && !ehMov(tx))
+      .map(tx => ({ desc: tx.descHash || tx.desc, valor: tx.valor, key: tx.subId ? `${tx.catId}:${tx.subId}` : tx.catId })));
+  }
+
+  /** Regras dela e embutidas; depois a repetição; por último as regras genéricas ("Pix enviado"). */
+  function classificarNaImportacao(desc, valor, indice) {
+    const porRegra = classificarPorRegra(desc, valor, false);
+    if (porRegra) return porRegra;
+    const r = indice && BolsoIA.porRepeticao(indice, { desc, valor });
+    if (r) {
+      const [catId, subId = ''] = r.key.split(':');
+      const c = getCat(catId);
+      if (c && c.tipo !== 'mov' && tipoCombina(c, valor) && (!subId || (c.subs || []).some(s => s.id === subId))) {
+        return { catId, subId, origem: 'repeticao' };
+      }
+    }
+    return classificarPorRegra(desc, valor);
+  }
 
   /** Treina com o que ela classificou (ou veio de regra); as sugestões nunca treinam a si mesmas. */
   function treinarIA() {
@@ -2060,6 +2087,7 @@
           <div class="meta">
             <div class="meta-esq">
               <span class="${tagCls}" style="color:${corCategoria(coresLanc, tx.catId)}">${esc(tagTxt)}${esc(extraInfo)}</span>
+              ${tx.catOrigem === 'repeticao' ? '<span class="rep-tag" title="Classificado sozinho: mesma loja ou pessoa, 3 vezes ou mais nesta categoria. Toque para conferir ou mudar.">↻</span>' : ''}
               ${tx.parcela ? `<span class="parc-tag">${esc(tx.parcela)}</span>` : ''}
               ${(tx.pessoas || []).filter(getPessoa).map(id => `<span class="pes-tag">${esc(rotuloPessoa(tx, id))}</span>`).join('')}
             </div>
@@ -2368,6 +2396,7 @@
 
     // Chave de cada lançamento já importado nesta conta → o lançamento (para não duplicar).
     const existentes = new Map();
+    const indice = indiceRepeticao();
     for (const tx of state.lancamentos) {
       if (tx.contaId !== conta.id) continue;
       if (tx.fitid) existentes.set(`fit|${tx.fitid}|${tx.data}|${Math.round(tx.valor * 100)}`, tx);
@@ -2445,7 +2474,7 @@
       }
       existentes.set(chave, true);
 
-      const sug = classificarPorRegra(it.descHash || it.desc, it.valor);
+      const sug = classificarNaImportacao(it.descHash || it.desc, it.valor, indice);
       novos.push({
         id: uid('tx'),
         contaId: conta.id,
@@ -2456,7 +2485,7 @@
         valor: round2(it.valor),
         catId: sug ? sug.catId : '',
         subId: sug ? sug.subId : '',
-        catOrigem: sug ? 'regra' : '',
+        catOrigem: sug ? (sug.origem === 'repeticao' ? 'repeticao' : 'regra') : '',
         ...(sug && sug.pessoas && sug.pessoas.length ? { pessoas: [...sug.pessoas] } : {}),
         ...(sug && sug.partes && Object.keys(sug.partes).length ? { partes: { ...sug.partes } } : {}),
         parcela: it.parcela || '',
@@ -2483,6 +2512,7 @@
       novos: novos.length,
       duplicados,
       autoClassificados: novos.filter(x => x.catId).length,
+      porRepeticao: novos.filter(x => x.catOrigem === 'repeticao').length,
       paresTransf: conciliados.length,
       contaNome: conta.nome,
       contaId: conta.id,
@@ -2508,7 +2538,7 @@
         <b>${esc(fileName)}</b> <span class="tag-n">${esc(res.contaNome)}</span><br>
         <b>${res.novos}</b> ${res.novos === 1 ? 'lançamento importado' : 'lançamentos importados'}
         ${res.duplicados ? ` · ${res.duplicados} repetidos ignorados` : ''}
-        ${res.autoClassificados ? ` · ${res.autoClassificados} classificados sozinhos` : ''}
+        ${res.autoClassificados ? ` · ${res.autoClassificados} classificados sozinhos${res.porRepeticao ? ` (${res.porRepeticao} porque se repetem, marcados com ↻)` : ''}` : ''}
         ${res.paresTransf ? ` · ${res.paresTransf} transferências ou pagamentos de fatura reconhecidos` : ''}
         ${res.conferido ? `<br>${res.conferido}` : ''}
       `;
@@ -2784,6 +2814,7 @@
     const temaSalvo = localStorage.getItem('bolso-tema') || 'auto';
     $('#tema').value = temaSalvo;
     $('#contraste').value = localStorage.getItem('bolso-contraste') || 'auto';
+    $('#autoRepeticao').checked = autoRepeticaoLigado();
 
     const ulContas = $('#contas');
     if (!state.contas.length) {
@@ -4583,6 +4614,11 @@
       else delete document.documentElement.dataset.theme;
     };
 
+    $('#autoRepeticao').onchange = () => {
+      localStorage.setItem('bolso-auto-repeticao', $('#autoRepeticao').checked ? '1' : '0');
+      toast($('#autoRepeticao').checked ? 'Vai classificar sozinho o que se repete' : 'Não classifica mais pela repetição');
+    };
+
     $('#contraste').onchange = () => {
       const v = $('#contraste').value;
       localStorage.setItem('bolso-contraste', v);
@@ -4706,7 +4742,7 @@
     window.BolsoTeste = {
       state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, nomeExibido, casaFaixa, mesDe, resumoAno, aplicarVaquinha, valorLiquidoEntrada, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
-      somaExata, nomeDaTransf, chaveRemetente
+      somaExata, nomeDaTransf, chaveRemetente, indiceRepeticao, classificarNaImportacao
     };
     return;
   }

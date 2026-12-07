@@ -634,6 +634,12 @@ header.top {
   color: var(--mut);
 }
 
+.rep-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--mut);
+}
+
 .parc-tag {
   font-size: 0.7rem;
   padding: 1px 6px;

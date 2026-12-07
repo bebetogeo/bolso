@@ -34,6 +34,10 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 11. **O que a pessoa escolheu nunca é refeito pelo automático** (`catOrigem === 'usuario'`), inclusive "Sem categoria".
 12. **Transferência para a própria titular vira "não conta"**, aprendendo o nome da titular (`aprenderTitular`); só quando o nome aparece dos dois lados e não é estorno.
     — A primeira versão aprendeu "Pix Nao Efetuado" como titular.
+29. **Classificar sozinho só o que se repete** (`porRepeticao` em `classificador.js`, ligado por padrão em Ajustes › Regras): na importação, sem regra dela, uma loja ou pessoa que já apareceu 3 vezes ou mais no mesmo sentido, **sempre** na mesma categoria, entra classificada (`catOrigem: 'repeticao'`, marca ↻). Pix ainda precisa de valor entre 80% do menor e 125% do maior dos anteriores.
+    — Medido com um ano de lançamentos reais, refeito em ordem de data: 539 de 540 certos. Das 195 classificações feitas à mão, pegaria 14 (13 certas): as regras já cobrem quase toda repetição; o ganho é em Pix para pessoas, que não viram regra.
+    — O que a repetição classificou não ensina nada (nem o aprendizado, nem a própria repetição), para um erro não se espalhar sozinho.
+    — Medido e não adotado: pedaços de palavra no aprendizado (sugere em mais lançamentos, mas erra mais: 71% contra 78% de acerto) e tirar a pista dobrada (mesmo resultado). A confiança do Naive Bayes não separa acerto de erro (79% contra 78% com corte em 0,8), então não serve de filtro.
 
 ## Vaquinha e devolução
 
@@ -41,7 +45,7 @@ Formato: **decisão** — por quê — onde está / como é garantido.
     — Pagamentos de pacientes perto do pagamento da contadora viraram uma falsa vaquinha.
     — Os números ficam em `POLITICA`, em `dados-padrao.js`.
 14. **Devolução:** mesmo nome e mesmo valor em até 10 dias, ou reembolso exato com centavos por uma pessoa em até 4 Pix.
-15. **Sempre como sugestão, nunca automático.** A usuária confirma; tudo tem "desfazer".
+15. **Sempre como sugestão, nunca automático.** A usuária confirma; tudo tem "desfazer". Única exceção: a repetição (item 29).
 
 ## Dados
 

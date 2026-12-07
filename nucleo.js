@@ -283,8 +283,8 @@
       if (totais[0] < 1 || ref.some(t => Math.abs(t - med) > Math.max(2, med * 0.25))) continue;
 
       const ultimo = g.get(noMes ? ym : meses[0]).reduce((a, tx) => (tx.data > a.data ? tx : a));
-      // Mesma régua do aviso de aumento (3% sobre o menor), senão um reajuste de 3,0x% passa sem aviso
-      const perto = (a, b) => Math.abs(a - b) < Math.max(0.5, Math.min(a, b) * 0.03);
+      // Mesma régua do aviso de aumento (3% sobre o menor e R$ 1): oscilação menor não esconde o reajuste
+      const perto = (a, b) => Math.abs(a - b) < Math.max(1, Math.min(a, b) * 0.03);
       const i = totais.findIndex(t => !perto(t, totais[0]));
       const antes = i > 0 ? totais.slice(i) : [];
       const subiu = i > 0 && i <= 2 && totais.slice(0, i).every(t => perto(t, totais[0])) &&

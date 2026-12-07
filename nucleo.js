@@ -429,7 +429,7 @@
         for (const x of porValor.get(`${tx.contaId}|${cent(tx.valor)}`) || []) {
           if (usados.has(x) || !importado(x) || fonteDe(x) === fonteDe(tx)) continue;
           const dd = dias(x.data, tx.data);
-          if (dd > 4 || ![...palavras(x.desc)].some(w => pw.has(w))) continue;
+          if (dd > 4 || (norm(x.desc) !== norm(tx.desc) && ![...palavras(x.desc)].some(w => pw.has(w)))) continue;
           if (dd < nota) { nota = dd; igual = x; }
         }
       }

@@ -4117,7 +4117,7 @@
       // (a data fica no localStorage, que não vai junto na cópia).
       localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
       // Escolheu a cópia errada: dá para voltar ao que estava no aparelho
-      const desfazer = eraExemplo || !antes.lancamentos.length ? null : {
+      const desfazer = eraExemplo ? null : {
         texto: 'Desfazer',
         fn: async () => {
           try {

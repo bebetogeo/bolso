@@ -380,10 +380,12 @@
     for (const k of c.fixasOcultas || []) if (!d.fixasOcultas.includes(k)) d.fixasOcultas.push(k);
 
     // Metas: a daqui vale (o progresso guardado à mão é deste aparelho); só entram as que faltam
-    const metas = new Set(d.metas.flatMap(m => [m.id, norm(m.nome)]));
+    // Só as metas daqui barram pelo nome: duas metas da cópia com o mesmo nome entram as duas
+    const nomesMeta = new Set(d.metas.map(m => norm(m.nome)));
+    const idsMeta = new Set(d.metas.map(m => m.id));
     for (const m of c.metas || []) {
-      if (!m || metas.has(m.id) || metas.has(norm(m.nome))) continue;
-      metas.add(m.id).add(norm(m.nome));
+      if (!m || idsMeta.has(m.id) || nomesMeta.has(norm(m.nome))) continue;
+      idsMeta.add(m.id);
       d.metas.push({ ...m, contaId: m.contaId ? (mapaConta[m.contaId] ?? m.contaId) : '' });
       resumo.metasNovas++;
     }

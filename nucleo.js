@@ -270,7 +270,9 @@
       if (!g.has(janela[0]) && !g.has(janela[1])) continue;
       const noMes = g.has(ym);
       // Paga duas vezes por mês e só a primeira saiu: o mês atual ainda não está completo, vale o anterior
-      if (noMes && meses.length > 1 && g.get(ym).length < g.get(meses[1]).length) meses = meses.slice(1);
+      const [ano, mes] = ym.split('-').map(Number);
+      const mesAberto = ate.slice(0, 10) < `${ym}-${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+      if (mesAberto && noMes && meses.length > 1 && g.get(ym).length < g.get(meses[1]).length) meses = meses.slice(1);
       if (recentes.filter(m => g.has(m)).length < 2 || meses.some(m => g.get(m).length > 2)) continue;
       const totais = meses.map(m => -round2(g.get(m).reduce((a, tx) => a + tx.valor, 0)));
       const ref = totais.slice(0, 4);

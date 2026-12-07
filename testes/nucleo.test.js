@@ -177,7 +177,7 @@ test('juntarCopia: soma o que falta e não repete o que já está aqui', () => {
   const { dados, resumo } = N.juntarCopia(aqui, copia);
   assert.equal(JSON.stringify(aqui), antes, 'não altera os dados daqui');
 
-  assert.deepEqual(resumo, { novos: 4, repetidos: 2, contasNovas: 1, categoriasNovas: 2, pessoasNovas: 1, regrasNovas: 1 });
+  assert.deepEqual(resumo, { novos: 4, repetidos: 2, contasNovas: 1, categoriasNovas: 2, pessoasNovas: 1, regrasNovas: 1, metasNovas: 0 });
   assert.deepEqual(dados.contas.map(c => c.id), ['ct1', 'ctB']);
   assert.deepEqual(dados.pessoas.map(p => p.nome), ['Léo', 'Ana']);
   assert.deepEqual(dados.categorias.find(c => c.id === 'mercado').subs.map(s => s.nome), ['Feira', 'Açougue']);
@@ -220,6 +220,31 @@ test('juntarCopia: cópia do próprio aparelho não traz nada novo', () => {
     lancamentos: [{ id: 't1', contaId: 'ct1', data: '2026-11-01', desc: 'X', valor: 1 }]
   };
   const { dados, resumo } = N.juntarCopia(aqui, JSON.parse(JSON.stringify(aqui)));
-  assert.deepEqual(resumo, { novos: 0, repetidos: 1, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0 });
+  assert.deepEqual(resumo, { novos: 0, repetidos: 1, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0, metasNovas: 0 });
   assert.equal(dados.lancamentos.length, 1);
+});
+
+test('planoMeta: quanto falta e quanto guardar por mês até o prazo', () => {
+  const p = N.planoMeta({ alvo: 5000, prazo: '2027-06' }, 1800, '2026-12-07');
+  assert.deepEqual(p, { guardado: 1800, falta: 3200, pct: 36, meses: 7, porMes: 457.14, concluida: false, vencida: false });
+  assert.equal(N.planoMeta({ alvo: 5000, prazo: '2026-12' }, 4000, '2026-12-31').porMes, 1000);
+  assert.equal(N.planoMeta({ alvo: 5000, prazo: '2026-11' }, 4000, '2026-12-01').vencida, true);
+  const ok = N.planoMeta({ alvo: 1000 }, 1200, '2026-12-01');
+  assert.equal(ok.concluida, true);
+  assert.equal(ok.pct, 100);
+  assert.equal(ok.porMes, 0);
+  assert.equal(N.planoMeta({ alvo: 1000, prazo: '' }, -50, '2026-12-01').pct, 0);
+});
+
+test('metas na cópia: validadas e juntadas sem repetir, com a conta remapeada', () => {
+  assert.equal(N.validarBackup({ categorias: [], lancamentos: [], metas: [{ id: 'm', nome: 'X' }] }).ok, false);
+  assert.equal(N.validarBackup({ categorias: [], lancamentos: [], metas: 'x' }).ok, false);
+  assert.equal(N.validarBackup({ categorias: [], lancamentos: [], metas: [{ id: 'm', nome: 'X', alvo: 10 }] }).ok, true);
+  const atual = { categorias: [], lancamentos: [], contas: [{ id: 'a1', nome: 'Poupança', codBanco: '33', numeroConta: '123456' }], metas: [{ id: 'm1', nome: 'Viagem', alvo: 5000, guardado: 100 }] };
+  const copia = { categorias: [], lancamentos: [], contas: [{ id: 'b1', nome: 'Poupança', codBanco: '33', numeroConta: '123456' }],
+    metas: [{ id: 'm9', nome: 'viagem', alvo: 9999 }, { id: 'm2', nome: 'Reserva', alvo: 10000, contaId: 'b1' }] };
+  const { dados, resumo } = N.juntarCopia(atual, copia);
+  assert.equal(resumo.metasNovas, 1);
+  assert.deepEqual(dados.metas.map(m => [m.nome, m.alvo, m.contaId || '']), [['Viagem', 5000, ''], ['Reserva', 10000, 'a1']]);
+  assert.equal(atual.metas.length, 1);
 });

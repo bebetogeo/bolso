@@ -206,7 +206,7 @@
     if (!ehObjeto(data) || !Array.isArray(data.lancamentos) || !Array.isArray(data.categorias)) {
       return { ok: false, erro: 'Arquivo de cópia inválido' };
     }
-    for (const k of ['contas', 'regras', 'fixasOcultas', 'pessoas']) {
+    for (const k of ['contas', 'regras', 'fixasOcultas', 'pessoas', 'metas']) {
       if (data[k] != null && !Array.isArray(data[k])) return { ok: false, erro: `Cópia inválida: "${k}" não é uma lista` };
     }
     if (data.orcamentos != null && !ehObjeto(data.orcamentos)) return { ok: false, erro: 'Cópia inválida: orçamento corrompido' };
@@ -227,6 +227,11 @@
       }
       if (c.subs != null && !Array.isArray(c.subs)) return { ok: false, erro: `Cópia corrompida: subcategorias de "${c.nome}"` };
       if (c.cor != null && !RE_COR.test(c.cor)) delete c.cor;
+    }
+    for (const m of data.metas || []) {
+      if (!ehObjeto(m) || typeof m.id !== 'string' || !m.id || typeof m.nome !== 'string' || !(Number(m.alvo) > 0)) {
+        return { ok: false, erro: 'Cópia corrompida: meta sem nome ou valor' };
+      }
     }
     return { ok: true };
   }
@@ -268,10 +273,11 @@
       orcamentos: clone(atual.orcamentos || {}),
       fixasOcultas: [...(atual.fixasOcultas || [])],
       pessoas: clone(atual.pessoas || []),
+      metas: clone(atual.metas || []),
       lancamentos: clone(atual.lancamentos || [])
     };
     const c = clone(copia);
-    const resumo = { novos: 0, repetidos: 0, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0 };
+    const resumo = { novos: 0, repetidos: 0, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0, metasNovas: 0 };
     const cent = v => Math.round(v * 100);
 
     // Contas
@@ -372,6 +378,15 @@
     }
     for (const k of c.fixasOcultas || []) if (!d.fixasOcultas.includes(k)) d.fixasOcultas.push(k);
 
+    // Metas: a daqui vale (o progresso guardado à mão é deste aparelho); só entram as que faltam
+    const metas = new Set(d.metas.flatMap(m => [m.id, norm(m.nome)]));
+    for (const m of c.metas || []) {
+      if (!m || metas.has(m.id) || metas.has(norm(m.nome))) continue;
+      metas.add(m.id).add(norm(m.nome));
+      d.metas.push({ ...m, contaId: m.contaId ? (mapaConta[m.contaId] ?? m.contaId) : '' });
+      resumo.metasNovas++;
+    }
+
     // Lançamentos
     const porId = new Map(d.lancamentos.map(tx => [tx.id, tx]));
     const porFitid = new Map();
@@ -434,7 +449,31 @@
     return { dados: d, resumo };
   }
 
-  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup, digitosConta, mesmoNumeroConta, bancoENumero, juntarCopia };
+  /**
+   * Quanto falta para uma meta e quanto guardar por mês até o prazo (mês "AAAA-MM", contando o atual).
+   * Sem prazo, não há valor por mês; com o prazo vencido, `vencida`.
+   */
+  function planoMeta(meta, guardado, hoje) {
+    const alvo = Number(meta.alvo) || 0;
+    guardado = round2(Number(guardado) || 0);
+    const falta = round2(Math.max(0, alvo - guardado));
+    const pct = alvo > 0 ? Math.max(0, Math.min(100, Math.round((guardado / alvo) * 100))) : 0;
+    const ym = hoje.slice(0, 7);
+    let meses = 0;
+    if (meta.prazo && meta.prazo >= ym) {
+      const [a1, m1] = ym.split('-').map(Number);
+      const [a2, m2] = meta.prazo.split('-').map(Number);
+      meses = (a2 - a1) * 12 + (m2 - m1) + 1;
+    }
+    return {
+      guardado, falta, pct, meses,
+      porMes: meses ? round2(falta / meses) : 0,
+      concluida: alvo > 0 && falta === 0,
+      vencida: !!meta.prazo && meta.prazo < ym && falta > 0
+    };
+  }
+
+  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup, digitosConta, mesmoNumeroConta, bancoENumero, juntarCopia, planoMeta };
   g.BolsoNucleo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

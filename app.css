@@ -1325,6 +1325,12 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .pv-aviso { margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: var(--neg); }
 .pv-det { margin-top: 4px; }
 .pv-det summary { cursor: pointer; font-size: 0.82rem; color: var(--mut); padding: 4px 0; }
+.meta { display: flex; flex-direction: column; padding: 10px 0 2px; border-top: 1px solid var(--lin); }
+.cd-top + .meta, #metasLista > .meta:first-child { border-top: 0; }
+.meta-t { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92rem; }
+.meta .trk { height: 8px; border-radius: 99px; background: var(--trk); overflow: hidden; margin: 6px 0 4px; }
+.meta .trk i { display: block; height: 100%; border-radius: 99px; }
+.meta-bt { justify-content: flex-start; margin: 6px 0 4px; }
 .pv-l { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--lin); font-size: 0.9rem; }
 .pv-l > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .pv-l small { display: block; font-size: 0.72rem; color: var(--mut); }

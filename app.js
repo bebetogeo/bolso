@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.10.0';
+  const VERSAO = '2.12.0';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -167,6 +167,7 @@
     lancamentos: [],
     fixasOcultas: [],
     pessoas: [],
+    metas: [],
     fPessoas: [],
     ia: null,
     iaEx: [],
@@ -224,7 +225,7 @@
     return fmtMesCurto.format(new Date(Date.UTC(y, m - 1, 1))).replace('.', '');
   }
 
-  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup, mesmoNumeroConta, bancoENumero, juntarCopia } = BolsoNucleo;
+  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup, mesmoNumeroConta, bancoENumero, juntarCopia, planoMeta } = BolsoNucleo;
 
   // Campos de valor são texto com teclado numérico (type="number" recusa a vírgula quando o celular está
   // em inglês). Mostram "1234,56" e são lidos por parseValor, que aceita vírgula ou ponto.
@@ -348,6 +349,7 @@
       kvGet('pessoas', [])
     ]);
     state.pessoas = pessoas || [];
+    state.metas = await kvGet('metas', []) || [];
     state.vaqNao = await kvGet('vaquinhas-nao', []);
 
     state.contas = contas || [];
@@ -1160,6 +1162,7 @@
     renderCategoriasCard(res, cores);
     renderOrcamentoCard(res, state.mes === mesAtualStr());
     renderMaioresCard();
+    renderMetasCard();
   }
 
   /* ---------- Saldo das contas: o box do topo, as tabelas mês a mês e o gráfico usam as mesmas contas ---------- */
@@ -2585,6 +2588,7 @@
     }).join('');
 
     renderOrcResumo(res);
+    renderMetas();
 
     const salvar = async (cid, v) => {
       if (v > 0) state.orcamentos[cid] = v;
@@ -2597,6 +2601,113 @@
     });
     $$('button[data-usar]', box).forEach(b => {
       b.onclick = async () => { await salvar(b.dataset.usar, Number(b.dataset.v)); toast('Limite preenchido pela média'); };
+    });
+  }
+
+  /* ---------- Metas de economia ---------- */
+  const contaDaMeta = m => (m.contaId ? state.contas.find(c => c.id === m.contaId) : null);
+  // Pelo saldo de uma conta (a poupança, uma caixinha) ou pelo que ela anota à mão
+  const guardadoDaMeta = m => { const c = contaDaMeta(m); return c ? saldoEm(c, hojeStr()) : Number(m.guardado) || 0; };
+
+  function metaHtml(m) {
+    const p = planoMeta(m, guardadoDaMeta(m), hojeStr());
+    const c = contaDaMeta(m);
+    const ate = m.prazo ? labelMes(m.prazo).toLowerCase() : '';
+    const plano = p.concluida ? '<b class="pos">Meta atingida</b>'
+      : p.vencida ? `O prazo era ${esc(ate)}; ainda faltam ${moed(p.falta)}`
+        : p.meses ? `Guarde ${moed(p.porMes)} por mês até ${esc(ate)}`
+          : `Faltam ${moed(p.falta)}`;
+    return `
+      <div class="meta" data-meta="${esc(m.id)}">
+        <div class="meta-t"><span class="nm">${esc(m.nome)}</span><span class="num">${p.pct}%</span></div>
+        <div class="trk"><i style="width:${p.pct}%;background:${p.concluida ? 'var(--pos)' : 'var(--pri)'}"></i></div>
+        <span class="cd-lb num">${moed(p.guardado)} de ${moed(Number(m.alvo))}${c ? ` · saldo de ${esc(nomeCurto(c))}` : ''}</span>
+        <span class="cd-lb">${plano}</span>
+      </div>`;
+  }
+
+  function renderMetas() {
+    const box = $('#metasLista');
+    box.innerHTML = state.metas.length
+      ? state.metas.map(m => `${metaHtml(m)}<div class="row meta-bt">
+          ${contaDaMeta(m) ? '' : `<button type="button" class="btn sm" data-guardar="${esc(m.id)}">Guardar</button>`}
+          <button type="button" class="lnk" data-editar-meta="${esc(m.id)}">Editar</button></div>`).join('')
+      : '<p class="cd-lb">Nenhuma meta ainda.</p>';
+    $('#metaNova').onclick = () => abrirModalMeta(null);
+    $$('[data-editar-meta]', box).forEach(b => { b.onclick = () => abrirModalMeta(state.metas.find(m => m.id === b.dataset.editarMeta)); });
+    $$('[data-guardar]', box).forEach(b => { b.onclick = () => abrirModalGuardar(state.metas.find(m => m.id === b.dataset.guardar)); });
+  }
+
+  function renderMetasCard() {
+    const el = $('#cardMetas');
+    el.hidden = !state.metas.length;
+    if (!state.metas.length) return;
+    el.innerHTML = `<div class="cd-top"><p class="cd-tt">Metas</p><button type="button" class="lnk" data-go-metas>Ver metas</button></div>
+      ${state.metas.slice(0, 3).map(metaHtml).join('')}`;
+    $('[data-go-metas]', el).onclick = () => irPara('orcamento');
+  }
+
+  async function salvarMetas() {
+    await kvSet('metas', state.metas);
+    render();
+  }
+
+  function abrirModalMeta(m) {
+    const bancos = contasBanco();
+    abrirModal({
+      titulo: m ? 'Editar meta' : 'Nova meta',
+      desc: 'O progresso pode seguir o saldo de uma conta (a poupança, uma caixinha) ou o que você anotar em "Guardar".',
+      html: `
+        <label>Nome<input id="mtNome" maxlength="40" required placeholder="Ex.: Viagem, reserva de emergência" value="${esc(m ? m.nome : '')}"></label>
+        <label>Quanto quer juntar<input id="mtAlvo" inputmode="decimal" autocomplete="off" required placeholder="5.000,00" value="${m ? String(m.alvo).replace('.', ',') : ''}"></label>
+        <label>Até quando (opcional)<input id="mtPrazo" type="month" value="${esc(m ? m.prazo || '' : '')}"></label>
+        <label>Acompanhar por<select id="mtConta">
+          <option value="">O que eu anotar em "Guardar"</option>
+          ${bancos.map(c => `<option value="${esc(c.id)}" ${m && m.contaId === c.id ? 'selected' : ''}>Saldo de ${esc(nomeCurto(c))}</option>`).join('')}
+        </select></label>
+        <label id="mtGuardadoL">Já guardado<input id="mtGuardado" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${m && m.guardado ? String(m.guardado).replace('.', ',') : ''}"></label>`,
+      extraTexto: m ? 'Excluir' : '',
+      onExtra: async () => {
+        state.metas = state.metas.filter(x => x.id !== m.id);
+        await salvarMetas();
+        toast('Meta excluída');
+      },
+      onOpen: () => {
+        const sync = () => { $('#mtGuardadoL').hidden = !!$('#mtConta').value; };
+        $('#mtConta').onchange = sync;
+        sync();
+      },
+      onOk: async () => {
+        const nome = $('#mtNome').value.trim();
+        const alvo = round2(parseValor($('#mtAlvo').value));
+        if (!nome || !(alvo > 0)) { toast('Informe o nome e quanto quer juntar'); return false; }
+        const dados = {
+          nome, alvo,
+          prazo: $('#mtPrazo').value || '',
+          contaId: $('#mtConta').value,
+          guardado: round2(parseValor($('#mtGuardado').value) || 0)
+        };
+        if (m) Object.assign(m, dados);
+        else state.metas.push({ id: uid('meta'), ...dados });
+        await salvarMetas();
+        toast(m ? 'Meta atualizada' : 'Meta criada');
+      }
+    });
+  }
+
+  function abrirModalGuardar(m) {
+    abrirModal({
+      titulo: `Guardar para ${m.nome}`,
+      desc: `Já guardado: ${moed(Number(m.guardado) || 0)}. Para tirar, use um valor negativo.`,
+      html: '<label>Valor<input id="mtValor" inputmode="decimal" autocomplete="off" required placeholder="200,00"></label>',
+      okTexto: 'Guardar',
+      onOk: async () => {
+        const v = round2(parseValor($('#mtValor').value));
+        if (!Number.isFinite(v) || !v) return false;
+        m.guardado = round2((Number(m.guardado) || 0) + v);
+        await salvarMetas();
+        toast(v > 0 ? `${moed(v)} guardados para ${m.nome}` : `${moed(-v)} retirados de ${m.nome}`);
+      }
     });
   }
 
@@ -3991,6 +4102,7 @@
       orcamentos: state.orcamentos,
       fixasOcultas: state.fixasOcultas,
       pessoas: state.pessoas,
+      metas: state.metas,
       lancamentos: state.lancamentos
     };
     // Com a hora no nome: duas cópias no mesmo dia não viram "(1)" e "(2)" difíceis de distinguir no celular
@@ -4002,7 +4114,7 @@
     render();
   }
 
-  const DADOS_COPIA = ['contas', 'categorias', 'regras', 'orcamentos', 'fixasOcultas', 'pessoas', 'lancamentos'];
+  const DADOS_COPIA = ['contas', 'categorias', 'regras', 'orcamentos', 'fixasOcultas', 'pessoas', 'metas', 'lancamentos'];
 
   /** Grava os dados da cópia numa transação só: se algo falhar, o que estava no aparelho fica como estava. */
   function gravarTudo(d) {
@@ -4035,6 +4147,7 @@
     state.orcamentos = d.orcamentos || {};
     state.fixasOcultas = d.fixasOcultas || [];
     state.pessoas = d.pessoas || [];
+    state.metas = d.metas || [];
     state.fPessoas = [];
     state.lancamentos = d.lancamentos;
 
@@ -4101,7 +4214,8 @@
       resumo.contasNovas && plural(resumo.contasNovas, 'conta nova', 'contas novas'),
       resumo.categoriasNovas && plural(resumo.categoriasNovas, 'categoria nova', 'categorias novas'),
       resumo.pessoasNovas && plural(resumo.pessoasNovas, 'pessoa nova', 'pessoas novas'),
-      resumo.regrasNovas && plural(resumo.regrasNovas, 'regra nova', 'regras novas')
+      resumo.regrasNovas && plural(resumo.regrasNovas, 'regra nova', 'regras novas'),
+      resumo.metasNovas && plural(resumo.metasNovas, 'meta nova', 'metas novas')
     ].filter(Boolean);
     if (!resumo.novos && !extras.length) {
       toast('Nada novo nessa cópia: tudo já está aqui');
@@ -4199,6 +4313,7 @@
   function ativarExemplo() {
     state.exemplo = true;
     state.mes = mesAtualStr();
+    state.metas = [{ id: 'ex_meta', nome: 'Viagem de férias', alvo: 5000, prazo: addMes(state.mes, 7), contaId: '', guardado: 1800 }];
     state.contas = [
       { id: 'ex_cc', nome: 'Conta Principal', tipo: 'corrente', saldoInicial: 3420 },
       { id: 'ex_card', nome: 'Cartão Nubank', tipo: 'cartao', saldoInicial: 0, fechaDia: 20 }
@@ -4520,10 +4635,12 @@
       state.orcamentos = {};
       state.fixasOcultas = [];
       state.pessoas = [];
+      state.metas = [];
       state.fPessoas = [];
       state.lancamentos = [];
       await Promise.all([
         kvSet('pessoas', []),
+        kvSet('metas', []),
         kvSet('contas', []),
         kvSet('categorias', state.categorias),
         kvSet('regras', []),

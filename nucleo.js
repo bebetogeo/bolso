@@ -396,6 +396,10 @@
     for (const orig of c.lancamentos || []) {
       const tx = comPessoas({ ...orig });
       tx.contaId = mapaConta[tx.contaId] ?? tx.contaId;
+      // A chave de importação começa pela conta: com a conta daqui, reimportar o mesmo CSV não repete
+      if (tx.hashImport && orig.contaId !== tx.contaId && tx.hashImport.startsWith(`${orig.contaId}|`)) {
+        tx.hashImport = tx.contaId + tx.hashImport.slice(orig.contaId.length);
+      }
       tx.subId = subDe(tx.catId, tx.subId);
       tx.catId = catDe(tx.catId);
       let igual = porId.get(tx.id)

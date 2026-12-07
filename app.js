@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.15.0';
+  const VERSAO = '2.16.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -29,6 +29,7 @@
     view: 'painel',
     exemplo: false,
     limiteLanc: 60,
+    fEscopo: 'mes',
     contas: [],
     categorias: [],
     regras: [],
@@ -1075,8 +1076,9 @@
   /* ========================================================================
      Renderização: Painel do Mês
      ======================================================================== */
-  function irParaLancamentos({ cat = '', conta = '', sem = false, tipo = '' } = {}) {
+  function irParaLancamentos({ cat = '', conta = '', sem = false, tipo = '', ano = false } = {}) {
     state.fTipo = tipo;
+    state.fEscopo = ano ? 'ano' : 'mes';
     // monta as opções do filtro antes de escolher (sem isso, a primeira ida caía em "Todas as categorias")
     popularFiltrosLancamentos();
     $('#fCat').value = cat;
@@ -1202,7 +1204,8 @@
       tr.onclick = () => { state.mes = tr.dataset.anoMes; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
     });
     $$('[data-ano-cat]', el).forEach(li => {
-      li.onclick = () => { if (li.dataset.anoCat !== '__sem') irParaLancamentos({ cat: li.dataset.anoCat }); };
+      // "Onde mais gastou no ano": abre os lançamentos da categoria no ano inteiro, não só no mês aberto
+      li.onclick = () => { if (li.dataset.anoCat !== '__sem') irParaLancamentos({ cat: li.dataset.anoCat, ano: true }); };
     });
   }
 
@@ -1979,6 +1982,7 @@
   function renderLancamentos() {
     renderAvisoVaquinha();
     $$('#fTipo button').forEach(b => b.classList.toggle('on', b.dataset.v === (state.fTipo || '')));
+    $$('#fEscopo button').forEach(b => b.classList.toggle('on', b.dataset.v === (state.fEscopo || 'mes')));
     // Filtro por pessoa: dá para marcar mais de uma (mostra o que é de qualquer uma delas)
     state.fPessoas = state.fPessoas.filter(getPessoa);
     const fPes = $('#fPes');
@@ -2003,7 +2007,9 @@
     const fConta = $('#fConta').value;
     const fSem = $('#fSem').checked;
 
-    const filtrados = state.lancamentos.filter(tx => (tx.data || '').startsWith(state.mes) || tx.competencia === state.mes)
+    // Período: o mês aberto, ou o ano dele inteiro (como no cartão do ano). Pela data do extrato ou pela competência.
+    const periodo = state.fEscopo === 'ano' ? state.mes.slice(0, 4) : state.mes;
+    const filtrados = state.lancamentos.filter(tx => (tx.data || '').startsWith(periodo) || (tx.competencia || '').startsWith(periodo))
       .filter(tx => {
         if (fSem && tx.catId) return false;
         // Entradas e Saídas mostram só o que conta: transferências entre as próprias contas,
@@ -2031,7 +2037,7 @@
       })
       .sort((a, b) => (b.data || '').localeCompare(a.data || '') || String(b.id).localeCompare(String(a.id)));
 
-    const contaAqui = tx => mesDe(tx) === state.mes;
+    const contaAqui = tx => mesDe(tx).startsWith(periodo);
     const totEnt = somaR(filtrados.filter(tx => ehEntrada(tx) && contaAqui(tx)), valorNoTotal);
     const totSai = somaR(filtrados.filter(tx => ehGasto(tx) && contaAqui(tx)), valorNoTotal);
     $('#lancResumo').innerHTML = `<span>${filtrados.length} ${filtrados.length === 1 ? 'lançamento' : 'lançamentos'}</span>
@@ -2045,7 +2051,7 @@
 
     const ul = $('#lanc');
     if (!visiveis.length) {
-      ul.innerHTML = `<li class="vazia">Nenhum lançamento encontrado neste mês com os filtros atuais.</li>`;
+      ul.innerHTML = `<li class="vazia">Nenhum lançamento encontrado ${state.fEscopo === 'ano' ? `em ${periodo}` : 'neste mês'} com os filtros atuais.</li>`;
       return;
     }
 
@@ -4562,6 +4568,9 @@
     $$('#fTipo button').forEach(b => {
       b.onclick = () => { state.fTipo = b.dataset.v; state.limiteLanc = 60; renderLancamentos(); };
     });
+    $$('#fEscopo button').forEach(b => {
+      b.onclick = () => { state.fEscopo = b.dataset.v; state.limiteLanc = 60; renderLancamentos(); };
+    });
     $('#lancMais').onclick = () => { state.limiteLanc += 60; renderLancamentos(); };
 
     const drop = $('#drop');
@@ -4762,6 +4771,7 @@
   }
 
   async function init() {
+    try { sessionStorage.removeItem('bolso-recarregou'); } catch {}
     state.db = await abrirDB();
     await carregarDadosReais();
     pedirArmazenamentoPersistente();
@@ -4773,7 +4783,7 @@
   // Página de testes (testes/rodar.html): expõe as funções puras e não abre o banco de dados nem a tela.
   if (window.BOLSO_TESTE) {
     window.BolsoTeste = {
-      state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, nomeExibido, casaFaixa, mesDe, resumoAno, aplicarVaquinha, valorLiquidoEntrada, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
+      VERSAO, state, CATS_PADRAO, POLITICA, MIGRACOES, MIGRACAO, migracaoDaCopia, migrarCentavos, migrarEntidadesXML, decodificarXML, nomeExibido, casaFaixa, mesDe, resumoAno, aplicarVaquinha, valorLiquidoEntrada, cent, somaR, round2, parseValor, parseOFX, lerArquivoTexto, resumoMes, ehGasto, ehEntrada,
       valorNoTotal, classificarPorRegra, sugestoesVaquinha, sugestoesDevolucao, mudancasDePreco, nomesBatem,
       somaExata, nomeDaTransf, chaveRemetente, indiceRepeticao, classificarNaImportacao,
       sugerirChipsTriagem, treinarIA, sugerirTextoRegra, ehPixParaPessoa, parecidosComRegra, grupoPix

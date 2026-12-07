@@ -14,8 +14,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <script src="tema.js"></script>
-  <link rel="stylesheet" href="app.css">
+  <script src="tema.js?v=2.16.0"></script>
+  <link rel="stylesheet" href="app.css?v=2.16.0">
 </head>
 <body>
   <header class="top">
@@ -74,6 +74,10 @@
         <input type="search" id="busca" placeholder="Buscar por nome ou valor" aria-label="Buscar lançamentos">
         <select id="fCat" aria-label="Filtrar por categoria"></select>
         <select id="fConta" aria-label="Filtrar por conta"></select>
+        <div class="seg seg2" id="fEscopo" role="group" aria-label="Período">
+          <button type="button" data-v="mes" class="on">Mês</button>
+          <button type="button" data-v="ano">Ano inteiro</button>
+        </div>
         <div class="seg" id="fTipo" role="group" aria-label="Mostrar">
           <button type="button" data-v="" class="on">Todos</button>
           <button type="button" data-v="ent">Entradas</button>
@@ -289,12 +293,14 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="dados-padrao.js"></script>
-  <script src="nucleo.js"></script>
-  <script src="util.js"></script>
-  <script src="classificador.js"></script>
-  <script src="sugestoes.js"></script>
-  <script src="extrato-pdf.js"></script>
-  <script src="app.js"></script>
+  <!-- Cada arquivo leva a versão no endereço (?v=): o celular nunca junta um arquivo novo com outro antigo
+       (DECISOES.md, item 32). Ao mudar de versão, troque todos os ?v= junto com VERSAO e o sw.js. -->
+  <script src="dados-padrao.js?v=2.16.0"></script>
+  <script src="nucleo.js?v=2.16.0"></script>
+  <script src="util.js?v=2.16.0"></script>
+  <script src="classificador.js?v=2.16.0"></script>
+  <script src="sugestoes.js?v=2.16.0"></script>
+  <script src="extrato-pdf.js?v=2.16.0"></script>
+  <script src="app.js?v=2.16.0"></script>
 </body>
 </html>

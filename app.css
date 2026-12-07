@@ -1134,6 +1134,7 @@ dialog#dlg::backdrop {
 
 /* Filtro Todos / Entradas / Saídas */
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--card-alt); border: 1px solid var(--borda); border-radius: 12px; }
+.seg.seg2 { grid-template-columns: repeat(2, 1fr); }
 .seg button { appearance: none; border: 0; background: transparent; color: var(--mut); font: inherit; font-size: 0.9rem; font-weight: 600; padding: 8px 6px; border-radius: 9px; cursor: pointer; }
 .seg button.on { background: var(--card); color: var(--fg); box-shadow: var(--sombra); }
 .seg button:focus-visible { outline: 2px solid var(--pri); outline-offset: 1px; }

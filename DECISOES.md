@@ -84,5 +84,9 @@ Formato: **decisão** — por quê — onde está / como é garantido.
 
 ## Publicação
 
-20. **Cada versão muda `VERSAO` em `app.js` e `CACHE` em `sw.js`.** O service worker novo recarrega o app.
+20. **Cada versão muda, juntos, `VERSAO` em `app.js`, `V` em `sw.js` e todos os `?v=` do `index.html`** (os testes conferem). O service worker novo recarrega o app.
 21. **Publicar (push) só quando o dono pedir.** Antes disso: testar no navegador e fazer o commit.
+32. **Nunca misturar arquivos de versões diferentes.** O GitHub Pages guarda cada arquivo por até 10 minutos, separado; logo depois de publicar, o celular podia abrir o `app.js` novo com o `util.js` antigo. Por isso:
+    - cada arquivo do app vai com a versão no endereço (`app.js?v=2.16.0`), e o service worker guarda exatamente esses endereços;
+    - sem internet, um arquivo com `?v=` só sai do cache na versão pedida, nunca outra;
+    - se um arquivo não carregar, o `tema.js` recarrega a página uma vez (ela volta inteira a uma versão só); se falhar de novo, avisa em vez de ficar em branco. O `init` do `app.js` libera a próxima recarga.

@@ -1,16 +1,12 @@
-const CACHE = 'bolso-v2.15.0';
+// Versão do app: a mesma de VERSAO (app.js) e dos ?v= do index.html (DECISOES.md, item 32).
+const V = '2.16.0';
+const CACHE = `bolso-v${V}`;
+// Arquivos do app com a versão no endereço; bibliotecas e ícones quase nunca mudam e vão sem.
+const DO_APP = ['tema.js', 'app.css', 'dados-padrao.js', 'nucleo.js', 'util.js', 'classificador.js', 'sugestoes.js', 'extrato-pdf.js', 'app.js'].map(a => `./${a}?v=${V}`);
 const ATIVOS = [
   './',
   './index.html',
-  './app.css',
-  './tema.js',
-  './app.js',
-  './dados-padrao.js',
-  './util.js',
-  './classificador.js',
-  './sugestoes.js',
-  './extrato-pdf.js',
-  './nucleo.js',
+  ...DO_APP,
   './vendor/pdf.min.js',
   './vendor/pdf.worker.min.js',
   './vendor/xlsx.full.min.js',
@@ -62,6 +58,14 @@ self.addEventListener('fetch', event => {
         }
         return res;
       })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then(cached => cached || caches.match('./index.html')))
+      .catch(async () => {
+        // Sem internet: o arquivo exato. Arquivo do app (com ?v=) nunca é trocado por outra versão: se a versão
+        // pedida não estiver guardada, falha, e o tema.js recarrega a página (que volta inteira a uma versão só).
+        const exato = await caches.match(req);
+        if (exato) return exato;
+        if (req.mode === 'navigate') return caches.match('./index.html');
+        if (url.searchParams.has('v')) return Response.error();
+        return (await caches.match(req, { ignoreSearch: true })) || Response.error();
+      })
   );
 });

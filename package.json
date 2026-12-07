@@ -1,0 +1,8 @@
+{
+  "name": "bolso",
+  "private": true,
+  "description": "Controle financeiro pessoal offline (PWA). Sem dependências: o app roda direto no navegador.",
+  "scripts": {
+    "test": "node --test testes/*.test.js"
+  }
+}

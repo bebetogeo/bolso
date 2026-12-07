@@ -389,7 +389,8 @@
     const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
     const fonteDe = tx => tx.fonte || (tx.fitid ? 'ofx' : 'csv');
     const importado = tx => !!(tx.fitid || tx.hashImport);
-    const livre = lista => (lista || []).find(tx => !usados.has(tx));
+    // Duas compras iguais no mesmo dia, cada uma com seu FITID, não são a mesma
+    const livre = (lista, tx) => (lista || []).find(x => !usados.has(x) && !(x.fitid && tx.fitid && x.fitid !== tx.fitid));
     const mapaTx = {};
     const novos = [];
     for (const orig of c.lancamentos || []) {
@@ -399,7 +400,7 @@
       tx.catId = catDe(tx.catId);
       let igual = porId.get(tx.id)
         || (tx.fitid && porFitid.get(`${tx.contaId}|${tx.fitid}|${tx.data}|${cent(tx.valor)}`))
-        || livre(porConteudo.get(`${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`));
+        || livre(porConteudo.get(`${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`), tx);
       if (igual && usados.has(igual) && igual !== porId.get(tx.id)) igual = null;
       if (!igual && importado(tx)) {
         const pw = palavras(tx.desc);

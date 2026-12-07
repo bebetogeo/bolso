@@ -299,7 +299,8 @@
           const b = bancoENumero(x);
           return cartao(x) && b.banco && Number(b.banco) === Number(bn.banco) && mesmoNumeroConta(b.numero, bn.numero);
         }))
-        || d.contas.find(x => cartao(x) && !(bancoENumero(x).banco && bancoENumero(x).numero) && mesmosLanc(x));
+        // Sem banco e número dos dois lados (conta de CSV numa cópia, de OFX na outra): pelos lançamentos em comum
+        || d.contas.find(x => cartao(x) && !(bn.banco && bn.numero && bancoENumero(x).banco && bancoENumero(x).numero) && mesmosLanc(x));
       if (igual) {
         mapaConta[ct.id] = igual.id;
         if (!igual.codBanco && ct.codBanco) igual.codBanco = ct.codBanco;
@@ -399,21 +400,28 @@
       empilha(porConteudo, `${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`, tx);
       empilha(porValor, `${tx.contaId}|${cent(tx.valor)}`, tx);
     }
-    const palavras = s => new Set(norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w)));
+    // Palavras que todo Pix ou compra tem não dizem que é o mesmo lançamento (Pix para João × Pix para Maria)
+    const GENERICAS = new Set('PIX ENVIADO ENVIADA RECEBIDO RECEBIDA TRANSFERENCIA TRANSF TED DOC TEV COMPRA COMPRAS COM CARTAO DEBITO CREDITO PAGAMENTO PAGTO PGTO BOLETO PARA DAS DOS DEB CRED'.split(' '));
+    const palavras = s => new Set(norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w) && !GENERICAS.has(w)));
     const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
     const fonteDe = tx => tx.fonte || (tx.fitid ? 'ofx' : 'csv');
     const importado = tx => !!(tx.fitid || tx.hashImport);
-    const livre = lista => (lista || []).find(tx => !usados.has(tx));
+    // Duas compras iguais no mesmo dia, cada uma com seu FITID, não são a mesma
+    const livre = (lista, tx) => (lista || []).find(x => !usados.has(x) && !(x.fitid && tx.fitid && x.fitid !== tx.fitid));
     const mapaTx = {};
     const novos = [];
     for (const orig of c.lancamentos || []) {
       const tx = comPessoas({ ...orig });
       tx.contaId = mapaConta[tx.contaId] ?? tx.contaId;
+      // A chave de importação começa pela conta: com a conta daqui, reimportar o mesmo CSV não repete
+      if (tx.hashImport && orig.contaId !== tx.contaId && tx.hashImport.startsWith(`${orig.contaId}|`)) {
+        tx.hashImport = tx.contaId + tx.hashImport.slice(orig.contaId.length);
+      }
       tx.subId = subDe(tx.catId, tx.subId);
       tx.catId = catDe(tx.catId);
       let igual = porId.get(tx.id)
         || (tx.fitid && porFitid.get(`${tx.contaId}|${tx.fitid}|${tx.data}|${cent(tx.valor)}`))
-        || livre(porConteudo.get(`${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`));
+        || livre(porConteudo.get(`${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`), tx);
       if (igual && usados.has(igual) && igual !== porId.get(tx.id)) igual = null;
       if (!igual && importado(tx)) {
         const pw = palavras(tx.desc);

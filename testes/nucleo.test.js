@@ -248,7 +248,6 @@ test('metas na cópia: validadas e juntadas sem repetir, com a conta remapeada',
   assert.deepEqual(dados.metas.map(m => [m.nome, m.alvo, m.contaId || '']), [['Viagem', 5000, ''], ['Reserva', 10000, 'a1']]);
   assert.equal(atual.metas.length, 1);
 });
-||||||| 64c3588
 
 test('juntarCopia: casos da revisão (conta de CSV, FITIDs, chave de importação, Pix)', () => {
   // Conta de OFX aqui, de CSV na cópia: casa pelos lançamentos em comum e corrige a chave de importação

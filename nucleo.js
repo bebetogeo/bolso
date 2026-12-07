@@ -385,7 +385,9 @@
       empilha(porConteudo, `${tx.contaId}|${tx.data}|${cent(tx.valor)}|${norm(tx.descHash || tx.desc)}`, tx);
       empilha(porValor, `${tx.contaId}|${cent(tx.valor)}`, tx);
     }
-    const palavras = s => new Set(norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w)));
+    // Palavras que todo Pix ou compra tem não dizem que é o mesmo lançamento (Pix para João × Pix para Maria)
+    const GENERICAS = new Set('PIX ENVIADO ENVIADA RECEBIDO RECEBIDA TRANSFERENCIA TRANSF TED DOC TEV COMPRA COMPRAS COM CARTAO DEBITO CREDITO PAGAMENTO PAGTO PGTO BOLETO PARA DAS DOS DEB CRED'.split(' '));
+    const palavras = s => new Set(norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w) && !GENERICAS.has(w)));
     const dias = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
     const fonteDe = tx => tx.fonte || (tx.fitid ? 'ofx' : 'csv');
     const importado = tx => !!(tx.fitid || tx.hashImport);

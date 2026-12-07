@@ -271,7 +271,9 @@
       if (recentes.filter(m => g.has(m)).length < 2 || meses.some(m => g.get(m).length > 2)) continue;
       const totais = meses.map(m => -round2(g.get(m).reduce((a, tx) => a + tx.valor, 0)));
       const ref = totais.slice(0, 4);
-      const med = [...ref].sort((a, b) => a - b)[ref.length >> 1];
+      const ord = [...ref].sort((a, b) => a - b);
+      const h = ord.length >> 1;
+      const med = ord.length % 2 ? ord[h] : (ord[h - 1] + ord[h]) / 2;
       if (totais[0] < 1 || ref.some(t => Math.abs(t - med) > Math.max(2, med * 0.25))) continue;
 
       const ultimo = g.get(meses[0]).reduce((a, tx) => (tx.data > a.data ? tx : a));

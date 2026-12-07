@@ -247,6 +247,12 @@ test('metas na cópia: validadas e juntadas sem repetir, com a conta remapeada',
   assert.equal(resumo.metasNovas, 1);
   assert.deepEqual(dados.metas.map(m => [m.nome, m.alvo, m.contaId || '']), [['Viagem', 5000, ''], ['Reserva', 10000, 'a1']]);
   assert.equal(atual.metas.length, 1);
+  const duas = N.juntarCopia({ categorias: [], lancamentos: [] }, { categorias: [], lancamentos: [],
+    metas: [{ id: 'x1', nome: 'Viagem', alvo: 1 }, { id: 'x2', nome: 'Viagem', alvo: 2 }] });
+  assert.equal(duas.dados.metas.length, 2);
+  const ruim = { categorias: [], lancamentos: [], metas: [{ id: 'm', nome: 'X', alvo: 10, prazo: 'junho' }] };
+  assert.equal(N.validarBackup(ruim).ok, true);
+  assert.equal(ruim.metas[0].prazo, undefined);
 });
 
 test('juntarCopia: casos da revisão (conta de CSV, FITIDs, chave de importação, Pix)', () => {

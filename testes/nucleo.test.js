@@ -197,3 +197,20 @@ test('recorrentes: casos da revisão (mediana, reajuste de 3%, duas vezes por m�
   assert.equal(por.Diarista.noMes, true);
   assert.equal(por.Diarista.txId, 'Diarista6');
 });
+
+test('recorrentes: mês fechado, nova com mês incompleto, oscilação pequena', () => {
+  const mk = (desc, pares) => pares.map(([data, valor], i) => ({ id: `${desc}${i}`, desc, data, valor }));
+  const velho = { id: 'v', desc: 'Velho', data: '2026-06-01', valor: -1 };
+  const tx = [velho,
+    ...mk('Diarista', [['2026-09-02', -200], ['2026-09-16', -200], ['2026-10-02', -200], ['2026-10-16', -200], ['2026-11-02', -200]]),
+    ...mk('Aula', [['2026-11-03', -100], ['2026-11-17', -100], ['2026-12-03', -100]]),
+    ...mk('Jornal', [['2026-09-08', -27], ['2026-10-08', -27], ['2026-11-08', -30], ['2026-12-08', -30.9]])
+  ];
+  const nov = N.recorrentes(tx, { ate: '2026-11-30', chave: t => t.desc });
+  assert.equal(nov.itens.find(x => x.desc === 'Diarista'), undefined);
+  const dez = N.recorrentes(tx, { ate: '2026-12-10', chave: t => t.desc });
+  const aula = dez.itens.find(x => x.desc === 'Aula');
+  assert.equal(aula.nova, true);
+  assert.equal(aula.valor, 200);
+  assert.deepEqual(dez.itens.find(x => x.desc === 'Jornal').aumento, { de: 27, para: 30.9 });
+});

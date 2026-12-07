@@ -15,7 +15,8 @@ Controle financeiro pessoal que roda inteiro no navegador. Pode ser instalado no
 | --- | --- |
 | `index.html`, `app.css`, `app.js` | o app (sem bibliotecas externas) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | instalação e uso offline |
-| `testes/` | extratos fictícios para testar a importação |
+| `nucleo.js` | funções puras de importação (OFX, CSV) e de conferência da cópia de segurança |
+| `testes/` | extratos fictícios e testes automáticos (`npm test`, Node 18+) |
 
 ## Rodar no computador
 
@@ -24,6 +25,14 @@ python -m http.server 8765
 ```
 
 Depois abra `http://localhost:8765`.
+
+## Testes
+
+```bash
+npm test
+```
+
+Não precisa de `npm install`: os testes usam só o Node. Rodam também no GitHub a cada envio.
 
 ## Publicar uma versão nova
 

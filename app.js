@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.1';
+  const VERSAO = '2.9.2';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -224,58 +224,11 @@
     return fmtMesCurto.format(new Date(Date.UTC(y, m - 1, 1))).replace('.', '');
   }
 
-  function norm(s) {
-    return String(s || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toUpperCase()
-      .replace(/[^A-Z0-9\s*]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
+  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup } = BolsoNucleo;
 
   // Campos de valor são texto com teclado numérico (type="number" recusa a vírgula quando o celular está
   // em inglês). Mostram "1234,56" e são lidos por parseValor, que aceita vírgula ou ponto.
   const campoValor = v => (Number.isFinite(Number(v)) ? Number(v).toFixed(2).replace('.', ',') : '');
-
-  function parseValor(raw) {
-    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
-    let s = String(raw || '').trim().replace(/[R$\s]/g, '');
-    if (!s) return NaN;
-    const negParen = /^\(.*\)$/.test(s);
-    if (negParen) s = s.slice(1, -1);
-    const hasComma = s.includes(',');
-    const hasDot = s.includes('.');
-    if (hasComma && hasDot) {
-      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
-        s = s.replace(/\./g, '').replace(',', '.');
-      } else {
-        s = s.replace(/,/g, '');
-      }
-    } else if (hasComma) {
-      s = s.replace(',', '.');
-    }
-    const n = parseFloat(s);
-    if (!Number.isFinite(n)) return NaN;
-    return negParen ? -Math.abs(n) : n;
-  }
-
-  function parseData(raw) {
-    const s = String(raw || '').trim();
-    if (!s) return null;
-    let m = s.match(/^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/);
-    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
-    if (m) {
-      const y = m[3].length === 2 ? `20${m[3]}` : m[3];
-      return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    }
-    return null;
-  }
-
-  function round2(n) {
-    return Math.round((Number(n) || 0) * 100) / 100;
-  }
 
   let toastTimer = null;
   /** Aviso rápido no rodapé; com acao ({ texto, fn }), mostra um botão (ex.: Desfazer) e fica mais tempo. */
@@ -478,9 +431,8 @@
     }
   }
 
-  async function migrar() {
-    if (state.exemplo || (await kvGet('migracao', 0)) >= MIGRACAO) return;
-
+  /** Muda só a memória; quem chama grava. */
+  function aplicarMigracao() {
     // Categorias que a versão 1.7 não tinha (Educação, Pets, Tarifas, Cuidados pessoais, Pix)
     for (const c of CATS_PADRAO) {
       if (getCat(c.id)) continue;
@@ -498,7 +450,11 @@
         c.saldos = { ...(c.saldos || {}), [c.saldoExtratoData]: c.saldoExtrato };
       }
     }
+  }
 
+  async function migrar() {
+    if (state.exemplo || (await kvGet('migracao', 0)) >= MIGRACAO) return;
+    aplicarMigracao();
     await kvSet('categorias', state.categorias);
     await kvSet('contas', state.contas);
     await dbPutLanc(state.lancamentos);
@@ -2114,140 +2070,6 @@
       txt = new TextDecoder('windows-1252').decode(buf);
     }
     return txt.replace(/^﻿/, '');
-  }
-
-  // No OFX do BB, NAME é o tipo ("Compra com Cartão") e MEMO a loja ou pessoa, com data, hora e CPF/CNPJ na frente.
-  const RE_TIPO_BANCO = /^(COMPRA COM CARTAO|COMPRA NO DEBITO|PIX ENVIADO|PIX RECEBIDO|PIX|PAGAMENTO DE BOLETO|PAGAMENTO|TED|DOC|TRANSFERENCIA|SAQUE|DEPOSITO)\b/;
-  function limparContraparte(s) {
-    return String(s || '')
-      .replace(/^\s*\d{2}\/\d{2}(\/\d{2,4})?\s+\d{2}:\d{2}\s*/, '')
-      .replace(/^\s*[\d.\/-]{8,}\s+/, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  function limparDescOFX(name, memo) {
-    const n = limparContraparte(name);
-    const m = limparContraparte(memo);
-    if (!n && !m) return 'Lançamento OFX';
-    if (!n) return m;
-    if (!m || norm(n) === norm(m)) return n;
-    return RE_TIPO_BANCO.test(norm(n)) ? `${m} · ${n}` : `${n} · ${m}`;
-  }
-
-  /** Mesma limpeza para descrições salvas por versões anteriores ("Pix - Enviado · 04/09 00:14 50.085.213 NOME"). */
-  function limparDescricao(desc) {
-    const partes = String(desc || '').split(' · ');
-    return partes.length === 2 ? limparDescOFX(partes[0], partes[1]) : (limparContraparte(desc) || desc);
-  }
-
-  function parseOFX(txt, fileName) {
-    const tagVal = (block, tag) => {
-      const m = block.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'));
-      return m ? m[1].trim() : '';
-    };
-
-    const org = tagVal(txt, 'ORG') || fileName.replace(/\.ofx$/i, '');
-    const bankId = tagVal(txt, 'BANKID');
-    const acctId = tagVal(txt, 'ACCTID') || 'principal';
-    const acctType = tagVal(txt, 'ACCTTYPE').toUpperCase();
-    const isCard = acctType === 'CREDITCARD' || /CREDITCARDMSGSRSV1/i.test(txt);
-
-    const ledgerBlock = (txt.match(/<LEDGERBAL>[\s\S]*?<\/LEDGERBAL>/i) || [txt])[0];
-    const balAmtRaw = tagVal(ledgerBlock, 'BALAMT') || tagVal(txt, 'BALAMT');
-    const dtAsofRaw = tagVal(ledgerBlock, 'DTASOF') || tagVal(txt, 'DTASOF');
-    const balAmt = balAmtRaw ? parseValor(balAmtRaw) : NaN;
-    const dtAsof = dtAsofRaw ? parseData(dtAsofRaw) : null;
-
-    const chaveConta = `ofx:${bankId}:${acctId}:${isCard ? 'cc' : 'ck'}`;
-    const nomeConta = isCard
-      ? `Cartão ${org}${acctId !== 'principal' ? ` (${acctId.slice(-4)})` : ''}`
-      : `${org}${acctId !== 'principal' ? ` (${acctId})` : ''}`;
-
-    const blocos = txt.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi) || [];
-    const itens = [];
-
-    for (const b of blocos) {
-      const dt = parseData(tagVal(b, 'DTPOSTED'));
-      let val = parseValor(tagVal(b, 'TRNAMT'));
-      if (!dt || !Number.isFinite(val) || val === 0) continue;
-      val = round2(val);
-
-      const fitid = tagVal(b, 'FITID');
-      const name = tagVal(b, 'NAME');
-      const memo = tagVal(b, 'MEMO');
-      const bruta = limparDescOFX(name, memo);
-      const desc = Number(bankId) === 260 && typeof BolsoPDF !== 'undefined' ? BolsoPDF.limparNubank(bruta) : bruta;
-
-      itens.push({
-        data: dt,
-        desc,
-        descHash: bruta,
-        valor: val,
-        fitid: fitid || '',
-        parcela: ''
-      });
-    }
-
-    return {
-      chaveConta,
-      nomeConta,
-      codBanco: bankId,
-      numeroConta: acctId === 'principal' ? '' : acctId,
-      tipoConta: isCard ? 'cartao' : 'corrente',
-      saldoExtrato: Number.isFinite(balAmt) ? round2(balAmt) : null,
-      saldoExtratoData: dtAsof,
-      itens
-    };
-  }
-
-  function splitCSVLine(line, delim) {
-    const out = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch === delim && !inQuotes) {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  }
-
-  function parseCSVBruto(txt) {
-    const linhas = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (linhas.length < 2) return null;
-
-    const candDelims = [';', ',', '\t'];
-    let delim = ';';
-    let maxCols = 0;
-    for (const d of candDelims) {
-      const cols = splitCSVLine(linhas[0], d).length;
-      if (cols > maxCols) {
-        maxCols = cols;
-        delim = d;
-      }
-    }
-    if (maxCols < 2) return null;
-
-    const rows = linhas.map(l => splitCSVLine(l, delim));
-    const firstRow = rows[0];
-    const hasHeader = firstRow.some(c => /data|date|desc|estab|hist|lanc|valor|amount|parcela/i.test(norm(c)));
-    const headers = hasHeader ? firstRow : firstRow.map((_, idx) => `Coluna ${idx + 1}`);
-    const dataRows = hasHeader ? rows.slice(1) : rows;
-
-    return { headers, rows: dataRows };
   }
 
   function sugerirNomeContaCSV(fileName) {
@@ -4199,12 +4021,31 @@
     render();
   }
 
+  const DADOS_COPIA = ['contas', 'categorias', 'regras', 'orcamentos', 'fixasOcultas', 'pessoas', 'lancamentos'];
+
+  /** Grava os dados da cópia numa transação só: se algo falhar, o que estava no aparelho fica como estava. */
+  function gravarTudo(d) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(['kv', 'lancamentos'], 'readwrite');
+      const kv = tx.objectStore('kv');
+      for (const k of DADOS_COPIA) if (k !== 'lancamentos') kv.put(d[k], k);
+      kv.put(MIGRACAO, 'migracao');
+      const st = tx.objectStore('lancamentos');
+      st.clear();
+      d.lancamentos.forEach(item => st.put(item));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   async function restaurarBackup(file) {
     try {
       const txt = await file.text();
       const data = JSON.parse(txt);
-      if (!data || !Array.isArray(data.lancamentos) || !Array.isArray(data.categorias)) {
-        toast('Arquivo de cópia inválido');
+      const valida = validarBackup(data);
+      if (!valida.ok) {
+        toast(valida.erro);
         return;
       }
       // Restaurar troca tudo o que está no app: confirma antes (escolher o arquivo errado apagaria os dados)
@@ -4232,7 +4073,7 @@
           let respondeu = false;
           abrirModal({
             titulo: 'Restaurar cópia?',
-            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Isso não pode ser desfeito.`,
+            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Logo depois dá para desfazer por alguns segundos.`,
             html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
             okTexto: 'Restaurar',
             onOk: () => { respondeu = true; resolve(true); },
@@ -4242,6 +4083,8 @@
         });
         if (!confirmou) return;
       }
+      const eraExemplo = state.exemplo;
+      const antes = Object.fromEntries(DADOS_COPIA.map(k => [k, state[k]]));
       state.exemplo = false;
       state.contas = data.contas || [];
       state.categorias = data.categorias;
@@ -4254,37 +4097,43 @@
 
       // Cópia de versão antiga (categorias sem origem): mesma migração de quando o app atualiza.
       // Cópia recente não passa por ela (reescreveria descrições que ela pode ter editado).
-      if (state.lancamentos.some(tx => tx.catId && !tx.catOrigem)) {
-        await kvSet('migracao', 0);
-        await migrar();
-      }
+      if (state.lancamentos.some(tx => tx.catId && !tx.catOrigem)) aplicarMigracao();
       conciliarTransferencias();
       for (const c of state.contas) {
         recalcularSaldoInicialPorExtrato(c);
       }
 
-      await Promise.all([
-        kvSet('contas', state.contas),
-        kvSet('categorias', state.categorias),
-        kvSet('regras', state.regras),
-        kvSet('orcamentos', state.orcamentos),
-        kvSet('fixasOcultas', state.fixasOcultas),
-        kvSet('pessoas', state.pessoas)
-      ]);
-      await new Promise((resolve, reject) => {
-        const tx = state.db.transaction('lancamentos', 'readwrite');
-        const st = tx.objectStore('lancamentos');
-        st.clear();
-        state.lancamentos.forEach(item => st.put(item));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
+      try {
+        await gravarTudo(state);
+      } catch {
+        Object.assign(state, antes);
+        state.exemplo = eraExemplo;
+        toast('Não foi possível restaurar a cópia; nada foi alterado');
+        return;
+      }
 
       treinarIA();
       // Quem restaurou acabou de usar uma cópia: o aviso de "última cópia" não dispara logo em seguida
       // (a data fica no localStorage, que não vai junto na cópia).
       localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
-      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`);
+      // Escolheu a cópia errada: dá para voltar ao que estava no aparelho
+      const desfazer = eraExemplo ? null : {
+        texto: 'Desfazer',
+        fn: async () => {
+          try {
+            await gravarTudo(antes);
+          } catch {
+            toast('Não foi possível desfazer');
+            return;
+          }
+          Object.assign(state, antes);
+          state.fPessoas = [];
+          treinarIA();
+          toast('Restauração desfeita');
+          render();
+        }
+      };
+      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`, desfazer);
       irPara('painel');
     } catch {
       toast('Não foi possível ler o arquivo de cópia');
@@ -4299,13 +4148,13 @@
       const ct = getConta(tx.contaId);
       linhas.push([
         tx.data,
-        `"${String(tx.desc || '').replace(/"/g, '""')}"`,
+        campoCSV(tx.desc),
         Number(tx.valor).toFixed(2).replace('.', ','),
-        `"${c ? c.nome : ''}"`,
-        `"${s ? s.nome : ''}"`,
-        `"${ct ? ct.nome : ''}"`,
+        campoCSV(c ? c.nome : ''),
+        campoCSV(s ? s.nome : ''),
+        campoCSV(ct ? ct.nome : ''),
         tx.parcela || '',
-        `"${rotulosPessoas(tx)}"`
+        campoCSV(rotulosPessoas(tx))
       ].join(';'));
     }
     baixar(`bolso-lancamentos-${hojeStr()}.csv`, '\uFEFF' + linhas.join('\r\n'), 'text/csv;charset=utf-8');

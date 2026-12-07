@@ -253,4 +253,11 @@ test('juntarCopia: casos da revisão (conta de CSV, FITIDs, chave de importaçã
     { id: 'q2', contaId: 'c', data: '2026-11-12', desc: 'Pix enviado Maria Souza', valor: -100, fonte: 'csv', hashImport: 'c|2026-11-12|PIX ENVIADO MARIA SOUZA|-10000#1' }
   ] });
   assert.deepEqual(r.dados.lancamentos.map(tx => tx.id).sort(), ['p1', 'q1']);
+
+  // Descrição igual, só com palavras genéricas, em dias diferentes: é o mesmo
+  const fat = { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [{ id: 'f1', contaId: 'c', data: '2026-11-10', desc: 'PAGAMENTO RECEBIDO', valor: 900, fitid: 'F1' }] };
+  r = N.juntarCopia(fat, { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [
+    { id: 'g1', contaId: 'c', data: '2026-11-11', desc: 'Pagamento recebido', valor: 900, fonte: 'csv', hashImport: 'c|2026-11-11|PAGAMENTO RECEBIDO|90000#1' }
+  ] });
+  assert.equal(r.resumo.repetidos, 1);
 });

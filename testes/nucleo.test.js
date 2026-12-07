@@ -223,3 +223,34 @@ test('juntarCopia: cópia do próprio aparelho não traz nada novo', () => {
   assert.deepEqual(resumo, { novos: 0, repetidos: 1, contasNovas: 0, categoriasNovas: 0, pessoasNovas: 0, regrasNovas: 0 });
   assert.equal(dados.lancamentos.length, 1);
 });
+
+test('juntarCopia: casos da revisão (conta de CSV, FITIDs, chave de importação, Pix)', () => {
+  // Conta de OFX aqui, de CSV na cópia: casa pelos lançamentos em comum e corrige a chave de importação
+  const aqui = { categorias: [], contas: [{ id: 'ofx1', nome: 'Itaú', tipo: 'corrente', codBanco: '341', numeroConta: '12345-6' }],
+    lancamentos: ['01', '02', '03', '04'].map((d, i) => ({ id: `a${i}`, contaId: 'ofx1', data: `2026-11-${d}`, desc: `LOJA ${i}`, valor: -(10 + i), fitid: `F${i}` })) };
+  const copia = { categorias: [], contas: [{ id: 'csv1', nome: 'Extrato', tipo: 'corrente' }],
+    lancamentos: ['01', '02', '03', '04', '05'].map((d, i) => ({ id: `b${i}`, contaId: 'csv1', data: `2026-11-${d}`, desc: `LOJA ${i}`, valor: -(10 + i), fonte: 'csv',
+      hashImport: `csv1|2026-11-${d}|LOJA ${i}|${-(1000 + i * 100)}#1` })) };
+  let r = N.juntarCopia(aqui, copia);
+  assert.equal(r.resumo.contasNovas, 0);
+  assert.equal(r.resumo.novos, 1);
+  const novo = r.dados.lancamentos.find(tx => tx.id === 'b4');
+  assert.equal(novo.contaId, 'ofx1');
+  assert.ok(novo.hashImport.startsWith('ofx1|2026-11-05|'));
+
+  // Duas compras iguais no mesmo dia com FITIDs diferentes: a conhecida é repetida, a outra entra
+  const base = { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [{ id: 'x1', contaId: 'c', data: '2026-11-10', desc: 'UBER', valor: -15, fitid: 'A' }] };
+  r = N.juntarCopia(base, { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [
+    { id: 'y2', contaId: 'c', data: '2026-11-10', desc: 'UBER', valor: -15, fitid: 'B' },
+    { id: 'y1', contaId: 'c', data: '2026-11-10', desc: 'UBER', valor: -15, fitid: 'A' }
+  ] });
+  assert.deepEqual(r.dados.lancamentos.map(tx => tx.fitid).sort(), ['A', 'B']);
+
+  // Pix de mesmo valor em outro formato, para outra pessoa: não é o mesmo
+  const pix = { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [{ id: 'p1', contaId: 'c', data: '2026-11-10', desc: 'PIX ENVIADO MARIA SOUZA', valor: -100, fitid: 'P1' }] };
+  r = N.juntarCopia(pix, { categorias: [], contas: [{ id: 'c', nome: 'C' }], lancamentos: [
+    { id: 'q1', contaId: 'c', data: '2026-11-11', desc: 'Pix enviado João Lima', valor: -100, fonte: 'csv', hashImport: 'c|2026-11-11|PIX ENVIADO JOAO LIMA|-10000#1' },
+    { id: 'q2', contaId: 'c', data: '2026-11-12', desc: 'Pix enviado Maria Souza', valor: -100, fonte: 'csv', hashImport: 'c|2026-11-12|PIX ENVIADO MARIA SOUZA|-10000#1' }
+  ] });
+  assert.deepEqual(r.dados.lancamentos.map(tx => tx.id).sort(), ['p1', 'q1']);
+});

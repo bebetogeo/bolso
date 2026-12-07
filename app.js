@@ -1408,8 +1408,8 @@
     if (!itens.length) return;
     const assin = itens.filter(x => x.catId === 'assinaturas');
     const atual = state.mes === mesAtualStr();
-    const subiram = itens.filter(x => x.aumento).map(x => `${esc(nomeDe(x.desc))} subiu de ${moed(x.aumento.de)} para ${moed(x.aumento.para)}`);
-    const novas = itens.filter(x => x.nova).map(x => `${esc(nomeDe(x.desc))} (${moed(x.valor)})`);
+    const subiram = itens.filter(x => x.aumento).map(x => `${esc(nomeDe(x.desc))} subiu de <span class="num">${moed(x.aumento.de)}</span> para <span class="num">${moed(x.aumento.para)}</span>`);
+    const novas = itens.filter(x => x.nova).map(x => `${esc(nomeDe(x.desc))} (<span class="num">${moed(x.valor)}</span>)`);
     const li = x => `
       <li data-tx="${esc(x.txId)}" style="cursor:pointer">
         <span class="fn">${esc(nomeDe(x.desc))}
@@ -1418,7 +1418,7 @@
       </li>`;
     el.innerHTML = `
       <div class="cd-top"><p class="cd-tt">Assinaturas e contas fixas</p><span class="num" style="font-weight:600">${moed(total)} por mês</span></div>
-      <p class="mut fx-sub">${itens.length} ${itens.length === 1 ? 'gasto que se repete' : 'gastos que se repetem'} todo mês${assin.length ? `, ${assin.length} em Assinaturas (${moed(assin.reduce((a, x) => a + x.valor, 0))})` : ''}.</p>
+      <p class="mut fx-sub">${itens.length} ${itens.length === 1 ? 'gasto que se repete' : 'gastos que se repetem'} todo mês${assin.length ? `, ${assin.length} em Assinaturas (<span class="num">${moed(assin.reduce((a, x) => a + x.valor, 0))}</span>)` : ''}.</p>
       ${subiram.length ? `<p class="pv-aviso">${subiram.join('<br>')}</p>` : ''}
       ${novas.length ? `<p class="pv-faixa">${novas.length === 1 ? 'Nova desde' : 'Novas desde'} ${labelMesCurto(addMes(ate.slice(0, 7), -1))}: ${novas.join(', ')}</p>` : ''}
       <ul class="fixas-lista">${itens.slice(0, 6).map(li).join('')}</ul>

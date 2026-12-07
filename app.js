@@ -2614,9 +2614,9 @@
     const c = contaDaMeta(m);
     const ate = m.prazo ? labelMes(m.prazo).toLowerCase() : '';
     const plano = p.concluida ? '<b class="pos">Meta atingida</b>'
-      : p.vencida ? `O prazo era ${esc(ate)}; ainda faltam ${moed(p.falta)}`
-        : p.meses ? `Guarde ${moed(p.porMes)} por mês até ${esc(ate)}`
-          : `Faltam ${moed(p.falta)}`;
+      : p.vencida ? `O prazo era ${esc(ate)}; ainda faltam <span class="num">${moed(p.falta)}</span>`
+        : p.meses ? `Guarde <span class="num">${moed(p.porMes)}</span> por mês até ${esc(ate)}`
+          : `Faltam <span class="num">${moed(p.falta)}</span>`;
     return `
       <div class="meta" data-meta="${esc(m.id)}">
         <div class="meta-t"><span class="nm">${esc(m.nome)}</span><span class="num">${p.pct}%</span></div>

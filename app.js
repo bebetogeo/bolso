@@ -4073,7 +4073,7 @@
           let respondeu = false;
           abrirModal({
             titulo: 'Restaurar cópia?',
-            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Isso não pode ser desfeito.`,
+            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Logo depois dá para desfazer por alguns segundos.`,
             html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
             okTexto: 'Restaurar',
             onOk: () => { respondeu = true; resolve(true); },

@@ -57,12 +57,13 @@ Formato: **decisão** — por quê — onde está / como é garantido.
     — Antes eram marcas soltas (`cat-pensao`, `cat-seguros`) que ficavam no aparelho: uma cópia antiga restaurada não passava pelos passos que faltavam.
     — Cópia sem número (antes da 2.11) tem o número deduzido da versão (`migracaoDaCopia`). Cópia de versão mais nova que o app é recusada.
     — Passo novo vai no fim da lista; nunca renumere um que já existe.
+28. **Restaurar a cópia é tudo ou nada:** a cópia é conferida (`validarBackup`), migrada só na memória e gravada numa transação só (`gravarTudo`), junto com vaquinhas recusadas e histórico de importações. Se algo falhar, o aparelho fica como estava; logo depois, "Desfazer" volta ao que havia antes.
 
 ## Arquivos
 
 24. **Separados por assunto, sem ferramenta de build** (o app roda direto do GitHub Pages e offline):
-    `dados-padrao.js` (limites, regras embutidas, categorias iniciais) → `util.js` (dinheiro, datas, texto) → `leitores.js` (OFX e CSV) → `classificador.js` → `sugestoes.js` (vaquinha e devolução) → `extrato-pdf.js` → `app.js` (banco, telas).
-    Cada um expõe um objeto (`BolsoPadrao`, `BolsoUtil`, `BolsoLeitor`) e o `app.js` pega o que usa no topo. `sugestoes.js` precisa do estado do app: é uma função (`BolsoSugestoes({ state, ... })`) que o `app.js` chama passando o que ela usa.
+    `dados-padrao.js` (limites, regras embutidas, categorias iniciais) → `nucleo.js` (números, centavos, texto, OFX, CSV, conferência da cópia) → `util.js` (formatação, datas de hoje) → `classificador.js` → `sugestoes.js` (vaquinha e devolução) → `extrato-pdf.js` → `app.js` (banco, telas).
+    Cada um expõe um objeto (`BolsoPadrao`, `BolsoNucleo`, `BolsoUtil`) e o `app.js` pega o que usa no topo. `nucleo.js` não usa nada do navegador além de `TextDecoder`: roda também no Node (`npm test`); função pura nova vai nele, com teste em `testes/nucleo.test.js`. `sugestoes.js` precisa do estado do app: é uma função (`BolsoSugestoes({ state, ... })`) que o `app.js` chama passando o que ela usa.
     Arquivo novo entra no `index.html`, no `ATIVOS` do `sw.js` e em `testes/rodar.html`.
 
 ## Regras, meses e reembolsos

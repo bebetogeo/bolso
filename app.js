@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.12.0';
+  const VERSAO = '2.13.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -16,8 +16,8 @@
   } = window.BolsoUtil;
   const {
     lerArquivoTexto, RE_TIPO_BANCO, limparContraparte, limparDescOFX, limparDescricao, parseOFX,
-    splitCSVLine, parseCSVBruto
-  } = window.BolsoLeitor;
+    splitCSVLine, parseCSVBruto, campoCSV, validarBackup
+  } = window.BolsoNucleo;
 
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
@@ -345,8 +345,9 @@
   /**
    * Roda os passos que faltam, em ordem, e grava o número depois de cada um (se fechar o app no meio,
    * continua de onde parou). Com daCopia, o número vem da cópia restaurada e o legado é ignorado.
+   * Com gravar: false, só muda a memória (a restauração grava tudo junto, numa transação só).
    */
-  async function migrar({ daCopia = null } = {}) {
+  async function migrar({ daCopia = null, gravar = true } = {}) {
     if (state.exemplo) return [];
     let feito = daCopia != null ? daCopia : await kvGet('migracao', 0);
     const rodados = [];
@@ -355,6 +356,7 @@
       const jaFeito = daCopia == null && m.legado && (await kvGet(m.legado, false));
       if (!jaFeito) {
         const r = (await m.fn()) || {};
+        if (!gravar) { rodados.push(m.n); feito = m.n; continue; }
         if (r.categorias) await kvSet('categorias', state.categorias);
         if (r.contas) await kvSet('contas', state.contas);
         if (r.regras) await kvSet('regras', state.regras);
@@ -362,7 +364,7 @@
         rodados.push(m.n);
       }
       feito = m.n;
-      await kvSet('migracao', feito);
+      if (gravar) await kvSet('migracao', feito);
     }
     return rodados;
   }
@@ -4178,12 +4180,34 @@
     render();
   }
 
+  const DADOS_COPIA = ['contas', 'categorias', 'regras', 'orcamentos', 'fixasOcultas', 'pessoas', 'lancamentos'];
+  // Também vão na cópia, mas ficam no kv com outro nome do que no state
+  const KV_EXTRA = { vaqNao: 'vaquinhas-nao', importacoes: 'importacoes' };
+
+  /** Grava os dados da cópia numa transação só: se algo falhar, o que estava no aparelho fica como estava. */
+  function gravarTudo(d) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(['kv', 'lancamentos'], 'readwrite');
+      const kv = tx.objectStore('kv');
+      for (const k of DADOS_COPIA) if (k !== 'lancamentos') kv.put(d[k], k);
+      for (const [k, chave] of Object.entries(KV_EXTRA)) kv.put(d[k] || [], chave);
+      kv.put(MIGRACAO, 'migracao');
+      const st = tx.objectStore('lancamentos');
+      st.clear();
+      d.lancamentos.forEach(item => st.put(item));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   async function restaurarBackup(file) {
     try {
       const txt = await file.text();
       const data = JSON.parse(txt);
-      if (!data || !Array.isArray(data.lancamentos) || !Array.isArray(data.categorias)) {
-        toast('Arquivo de cópia inválido');
+      const valida = validarBackup(data);
+      if (!valida.ok) {
+        toast(valida.erro);
         return;
       }
       // Restaurar troca tudo o que está no app: confirma antes (escolher o arquivo errado apagaria os dados)
@@ -4216,7 +4240,7 @@
           let respondeu = false;
           abrirModal({
             titulo: 'Restaurar cópia?',
-            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Isso não pode ser desfeito.`,
+            desc: `${resumo} Tudo o que está no app agora será trocado pela cópia "${file.name}". Logo depois dá para desfazer por alguns segundos.`,
             html: avisos.length ? `<div class="bk-aviso">${avisos.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : '',
             okTexto: 'Restaurar',
             onOk: () => { respondeu = true; resolve(true); },
@@ -4226,6 +4250,9 @@
         });
         if (!confirmou) return;
       }
+      const eraExemplo = state.exemplo;
+      state.importacoes = await kvGet('importacoes', []);
+      const antes = Object.fromEntries([...DADOS_COPIA, ...Object.keys(KV_EXTRA)].map(k => [k, state[k]]));
       state.exemplo = false;
       state.contas = data.contas || [];
       state.categorias = data.categorias;
@@ -4236,39 +4263,54 @@
       state.fPessoas = [];
       state.lancamentos = data.lancamentos;
       state.vaqNao = Array.isArray(data.vaquinhasNao) ? data.vaquinhasNao : [];
+      if (Array.isArray(data.importacoes)) state.importacoes = data.importacoes;
 
       // Cópia de versão antiga: passa pelos passos de migração que ela ainda não tinha, e só por eles
-      // (uma cópia recente não tem as descrições reescritas de novo).
-      await kvSet('vaquinhas-nao', state.vaqNao);
-      if (Array.isArray(data.importacoes)) await kvSet('importacoes', data.importacoes);
-      await migrar({ daCopia });
+      // (uma cópia recente não tem as descrições reescritas de novo). Só na memória: grava tudo abaixo.
+      try {
+        await migrar({ daCopia, gravar: false });
+      } catch {
+        Object.assign(state, antes);
+        state.exemplo = eraExemplo;
+        toast('Não foi possível restaurar a cópia; nada foi alterado');
+        return;
+      }
       conciliarTransferencias();
       for (const c of state.contas) {
         recalcularSaldoInicialPorExtrato(c);
       }
 
-      await Promise.all([
-        kvSet('contas', state.contas),
-        kvSet('categorias', state.categorias),
-        kvSet('regras', state.regras),
-        kvSet('orcamentos', state.orcamentos),
-        kvSet('fixasOcultas', state.fixasOcultas),
-        kvSet('pessoas', state.pessoas)
-      ]);
-      await new Promise((resolve, reject) => {
-        const tx = state.db.transaction('lancamentos', 'readwrite');
-        const st = tx.objectStore('lancamentos');
-        st.clear();
-        state.lancamentos.forEach(item => st.put(item));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
+      try {
+        await gravarTudo(state);
+      } catch {
+        Object.assign(state, antes);
+        state.exemplo = eraExemplo;
+        toast('Não foi possível restaurar a cópia; nada foi alterado');
+        return;
+      }
 
       treinarIA();
       // Quem restaurou acabou de usar uma cópia: o aviso de "última cópia" não dispara logo em seguida
       // (a data fica no localStorage, que não vai junto na cópia).
       localStorage.setItem('bolso-ultimo-backup', String(Date.now()));
-      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`);
+      // Escolheu a cópia errada: dá para voltar ao que estava no aparelho
+      const desfazer = eraExemplo ? null : {
+        texto: 'Desfazer',
+        fn: async () => {
+          try {
+            await gravarTudo(antes);
+          } catch {
+            toast('Não foi possível desfazer');
+            return;
+          }
+          Object.assign(state, antes);
+          state.fPessoas = [];
+          treinarIA();
+          toast('Restauração desfeita');
+          render();
+        }
+      };
+      toast(`Cópia de ${quandoTxt} restaurada: ${state.lancamentos.length} lançamentos e ${nCats} categorias`, desfazer);
       irPara('painel');
     } catch {
       toast('Não foi possível ler o arquivo de cópia');
@@ -4283,13 +4325,13 @@
       const ct = getConta(tx.contaId);
       linhas.push([
         tx.data,
-        `"${String(tx.desc || '').replace(/"/g, '""')}"`,
+        campoCSV(tx.desc),
         Number(tx.valor).toFixed(2).replace('.', ','),
-        `"${c ? c.nome : ''}"`,
-        `"${s ? s.nome : ''}"`,
-        `"${ct ? ct.nome : ''}"`,
+        campoCSV(c ? c.nome : ''),
+        campoCSV(s ? s.nome : ''),
+        campoCSV(ct ? ct.nome : ''),
         tx.parcela || '',
-        `"${rotulosPessoas(tx)}"`
+        campoCSV(rotulosPessoas(tx))
       ].join(';'));
     }
     baixar(`bolso-lancamentos-${hojeStr()}.csv`, '\uFEFF' + linhas.join('\r\n'), 'text/csv;charset=utf-8');

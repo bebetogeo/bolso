@@ -249,14 +249,14 @@
   try {
     const blob = await (await fetch('bb_conta.csv')).blob();
     const txt = await B.lerArquivoTexto(new File([blob], 'bb_conta.csv'));
-    const p = window.BolsoLeitor.parseCSVBruto(txt);
+    const p = window.BolsoNucleo.parseCSVBruto(txt);
     igual('Acha o cabeçalho na 4ª linha', p.headers.slice(0, 2), ['Data', 'Histórico']);
     conferir('Colunas de crédito e débito separadas', p.headers.some(h => /Cr[ée]dito/.test(h)) && p.headers.some(h => /D[ée]bito/.test(h)));
     conferir('Linhas de título e agência ficam de fora', !p.rows.some(r => /Ag[êe]ncia|Extrato de Conta/.test(r.join(' '))));
   } catch (e) {
     conferir('bb_conta.csv lido', false, e.message);
   }
-  const p2 = window.BolsoLeitor.parseCSVBruto('Data;Lançamento;Detalhes;Valor;Tipo Lançamento\n01/05/2026;Pix - Enviado;Fulana;100,00;Saída\n02/05/2026;Pix - Recebido;Ciclano;30,00;Entrada');
+  const p2 = window.BolsoNucleo.parseCSVBruto('Data;Lançamento;Detalhes;Valor;Tipo Lançamento\n01/05/2026;Pix - Enviado;Fulana;100,00;Saída\n02/05/2026;Pix - Recebido;Ciclano;30,00;Entrada');
   igual('CSV com cabeçalho na 1ª linha continua igual', p2.headers, ['Data', 'Lançamento', 'Detalhes', 'Valor', 'Tipo Lançamento']);
 
   /* ---------- Arquivos de exemplo ---------- */

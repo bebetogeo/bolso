@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bolso · testes do núcleo</title>
+  <style>
+    :root { color-scheme: light dark; --ok: #1e8e3e; --erro: #c5221f; }
+    body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 16px; background: Canvas; color: CanvasText; }
+    #placar { font-weight: 600; } #placar.ok { color: var(--ok); } #placar.erro { color: var(--erro); }
+    li.ok::marker { content: '✓  '; color: var(--ok); } li.erro { color: var(--erro); } li.erro::marker { content: '✗  '; }
+    small { opacity: .7; }
+  </style>
+</head>
+<body>
+  <h1>Testes do núcleo (nucleo.test.js)</h1>
+  <p><small>Os mesmos testes do <code>npm test</code>, para quem não tem o Node instalado. Precisa de um servidor local (lê os arquivos de exemplo).</small></p>
+  <p id="placar">Rodando…</p>
+  <ul id="saida"></ul>
+  <script src="nucleo-no-navegador.js"></script>
+</body>
+</html>

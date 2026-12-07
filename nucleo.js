@@ -231,7 +231,75 @@
     return { ok: true };
   }
 
-  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup };
+  const addMes = (ym, d) => {
+    const [a, m] = ym.split('-').map(Number);
+    const t = a * 12 + m - 1 + d;
+    return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`;
+  };
+
+  /**
+   * Assinaturas e contas fixas: gastos com o mesmo nome (chave) que saem no máximo 2 vezes por mês,
+   * em pelo menos 2 dos últimos 4 meses (contando o atual), ainda ativos (saíram este mês ou no
+   * anterior) e com valor parecido (até 25% ou R$ 2 da mediana). Parcelas ficam de fora: acabam.
+   *   aumento: nos últimos 1 ou 2 meses passou a ser cobrado mais do que o valor estável de antes (Netflix 39,90 → 44,90)
+   *   nova:    só apareceu este mês e no anterior, num histórico que já tinha meses antes
+   * `ate` é o último dia considerado; `chave(tx)` agrupa; `ignorar(tx)` tira transferências etc.
+   */
+  function recorrentes(lancamentos, { ate, chave, ignorar = () => false }) {
+    const ym = ate.slice(0, 7);
+    const janela = [0, 1, 2, 3, 4, 5, 6].map(i => addMes(ym, -i));
+    const recentes = janela.slice(0, 4);
+    const grupos = new Map();
+    let temHistorico = false;
+    for (const tx of lancamentos) {
+      const m = (tx.data || '').slice(0, 7);
+      if (tx.data > ate) continue;
+      if (m <= janela[3]) temHistorico = true;
+      if (tx.valor >= 0 || tx.parcela || !janela.includes(m) || ignorar(tx)) continue;
+      const k = chave(tx);
+      if (!k) continue;
+      if (!grupos.has(k)) grupos.set(k, new Map());
+      const g = grupos.get(k);
+      if (!g.has(m)) g.set(m, []);
+      g.get(m).push(tx);
+    }
+
+    const itens = [];
+    for (const [k, g] of grupos) {
+      const meses = janela.filter(m => g.has(m));
+      if (!g.has(janela[0]) && !g.has(janela[1])) continue;
+      if (recentes.filter(m => g.has(m)).length < 2 || meses.some(m => g.get(m).length > 2)) continue;
+      const totais = meses.map(m => -round2(g.get(m).reduce((a, tx) => a + tx.valor, 0)));
+      const ref = totais.slice(0, 4);
+      const med = [...ref].sort((a, b) => a - b)[ref.length >> 1];
+      if (totais[0] < 1 || ref.some(t => Math.abs(t - med) > Math.max(2, med * 0.25))) continue;
+
+      const ultimo = g.get(meses[0]).reduce((a, tx) => (tx.data > a.data ? tx : a));
+      const perto = (a, b) => Math.abs(a - b) <= Math.max(0.5, b * 0.03);
+      const i = totais.findIndex(t => !perto(t, totais[0]));
+      const antes = i > 0 ? totais.slice(i) : [];
+      const subiu = i > 0 && i <= 2 && totais.slice(0, i).every(t => perto(t, totais[0])) &&
+        antes.every(t => perto(t, antes[0])) && totais[0] - antes[0] >= Math.max(1, antes[0] * 0.03);
+      itens.push({
+        chave: k,
+        desc: ultimo.desc,
+        catId: ultimo.catId || '',
+        subId: ultimo.subId || '',
+        contaId: ultimo.contaId,
+        txId: ultimo.id,
+        valor: totais[0],
+        dia: Number(ultimo.data.slice(8, 10)),
+        noMes: g.has(ym),
+        meses: meses.length,
+        aumento: subiu ? { de: antes[0], para: totais[0] } : null,
+        nova: temHistorico && meses.length === 2 && g.has(janela[0]) && g.has(janela[1])
+      });
+    }
+    itens.sort((a, b) => b.valor - a.valor);
+    return { itens, total: round2(itens.reduce((a, x) => a + x.valor, 0)) };
+  }
+
+  const api = { norm, parseValor, parseData, round2, limparDescricao, parseOFX, splitCSVLine, parseCSVBruto, campoCSV, validarBackup, addMes, recorrentes };
   g.BolsoNucleo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

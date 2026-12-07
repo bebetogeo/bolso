@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.9.2';
+  const VERSAO = '2.11.0';
   const DB_NOME = 'bolso-db';
   const DB_VER = 2;
 
@@ -224,7 +224,7 @@
     return fmtMesCurto.format(new Date(Date.UTC(y, m - 1, 1))).replace('.', '');
   }
 
-  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup } = BolsoNucleo;
+  const { norm, parseValor, parseData, round2, limparDescricao, parseOFX, parseCSVBruto, campoCSV, validarBackup, recorrentes } = BolsoNucleo;
 
   // Campos de valor são texto com teclado numérico (type="number" recusa a vírgula quando o celular está
   // em inglês). Mostram "1234,56" e são lidos por parseValor, que aceita vírgula ou ponto.
@@ -1155,6 +1155,7 @@
     renderPrevisaoCard();
     renderRateioCard();
     renderFuturoCard(parcelasFuturasNoMes(state.mes));
+    renderFixasCard();
     renderHistoricoCard();
     renderPessoasCard();
     renderCategoriasCard(res, cores);
@@ -1392,6 +1393,42 @@
         `).join('')}
       </ul>
     `;
+  }
+
+  /** Assinaturas e contas fixas que saem todo mês, com aviso de aumento de preço e de assinatura nova. */
+  function renderFixasCard() {
+    const el = $('#cardFixas');
+    const ate = ateNoMes(state.mes);
+    const { itens, total } = recorrentes(state.lancamentos, {
+      ate,
+      chave: tx => BolsoIA.textoRegra(tx.desc, 2),
+      ignorar: tx => ehMov(tx) || tx.catId === 'rendimentos'
+    });
+    el.hidden = !itens.length;
+    if (!itens.length) return;
+    const assin = itens.filter(x => x.catId === 'assinaturas');
+    const atual = state.mes === mesAtualStr();
+    const subiram = itens.filter(x => x.aumento).map(x => `${esc(nomeDe(x.desc))} subiu de ${moed(x.aumento.de)} para ${moed(x.aumento.para)}`);
+    const novas = itens.filter(x => x.nova).map(x => `${esc(nomeDe(x.desc))} (${moed(x.valor)})`);
+    const li = x => `
+      <li data-tx="${esc(x.txId)}" style="cursor:pointer">
+        <span class="fn">${esc(nomeDe(x.desc))}
+          <small>dia ${String(x.dia).padStart(2, '0')} · ${esc(x.catId ? labelCat(x.catId, x.subId) : 'Sem categoria')}${atual ? (x.noMes ? ' · já saiu este mês' : ' · ainda não saiu este mês') : ''}</small></span>
+        <span class="fv num">${x.aumento ? '<span class="parc-tag fx-sobe">subiu</span>' : x.nova ? '<span class="parc-tag">nova</span>' : ''}${moed(x.valor)}</span>
+      </li>`;
+    el.innerHTML = `
+      <div class="cd-top"><p class="cd-tt">Assinaturas e contas fixas</p><span class="num" style="font-weight:600">${moed(total)} por mês</span></div>
+      <p class="mut fx-sub">${itens.length} ${itens.length === 1 ? 'gasto que se repete' : 'gastos que se repetem'} todo mês${assin.length ? `, ${assin.length} em Assinaturas (${moed(assin.reduce((a, x) => a + x.valor, 0))})` : ''}.</p>
+      ${subiram.length ? `<p class="pv-aviso">${subiram.join('<br>')}</p>` : ''}
+      ${novas.length ? `<p class="pv-faixa">${novas.length === 1 ? 'Nova desde' : 'Novas desde'} ${labelMesCurto(addMes(ate.slice(0, 7), -1))}: ${novas.join(', ')}</p>` : ''}
+      <ul class="fixas-lista">${itens.slice(0, 6).map(li).join('')}</ul>
+      ${itens.length > 6 ? `<details class="fx-mais"><summary>Ver mais ${itens.length - 6}</summary><ul class="fixas-lista">${itens.slice(6).map(li).join('')}</ul></details>` : ''}`;
+    $$('li[data-tx]', el).forEach(item => {
+      item.onclick = () => {
+        const tx = state.lancamentos.find(t => t.id === item.dataset.tx);
+        if (tx) abrirModalLancamento(tx);
+      };
+    });
   }
 
   /* ---------- Previsão do saldo no fim do mês ---------- */

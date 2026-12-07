@@ -137,3 +137,46 @@ test('validarBackup recusa categoria sem nome e descarta cor inválida', () => {
   assert.equal(N.validarBackup(corRuim).ok, true);
   assert.equal(corRuim.categorias[0].cor, undefined);
 });
+
+test('recorrentes: acha assinaturas e contas fixas, aumento e assinatura nova', () => {
+  const ms = ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  const tx = [];
+  let n = 0;
+  const add = (m, dia, desc, valor, extra = {}) => tx.push({ id: `t${n++}`, contaId: 'c1', data: `${m}-${dia}`, desc, valor, ...extra });
+  ms.forEach((m, i) => add(m, '05', 'NETFLIX.COM', i >= 5 ? -44.9 : -39.9, { catId: 'assinaturas' }));
+  ms.forEach((m, i) => add(m, '10', 'CEMIG LUZ', -[180, 210, 195, 220, 185, 200, 205][i]));
+  add('2026-11', '15', 'CLAUDE AI', -110);
+  add('2026-12', '03', 'CLAUDE AI', -110);
+  ms.forEach(m => ['02', '09', '16'].forEach(d => add(m, d, 'UBER TRIP', -20)));
+  ms.forEach(m => add(m, '20', 'LOJA X', -300, { parcela: '2/10' }));
+  add('2026-09', '12', 'ACADEMIA FIT', -99);
+  add('2026-10', '12', 'ACADEMIA FIT', -99);
+  ms.forEach(m => add(m, '01', 'TRANSF PARA POUPANCA', -500, { catId: 'transf' }));
+  add('2026-12', '04', 'SALARIO', 5000);
+
+  const r = N.recorrentes(tx, { ate: '2026-12-07', chave: t => t.desc, ignorar: t => t.catId === 'transf' });
+  const nomes = r.itens.map(x => x.desc);
+  assert.deepEqual(nomes, ['CEMIG LUZ', 'CLAUDE AI', 'NETFLIX.COM']);
+  const net = r.itens.find(x => x.desc === 'NETFLIX.COM');
+  assert.deepEqual(net.aumento, { de: 39.9, para: 44.9 });
+  assert.equal(net.nova, false);
+  assert.equal(net.noMes, true);
+  assert.equal(net.dia, 5);
+  const luz = r.itens.find(x => x.desc === 'CEMIG LUZ');
+  assert.equal(luz.aumento, null);
+  assert.equal(luz.noMes, false);
+  assert.equal(r.itens.find(x => x.desc === 'CLAUDE AI').nova, true);
+  assert.equal(luz.valor, 200);
+  assert.equal(r.total, 354.9);
+});
+
+test('recorrentes: sem histórico antigo nada é "nova"; mês anterior olha só até o fim dele', () => {
+  const tx = [
+    { id: 'a', data: '2026-11-05', desc: 'SPOTIFY', valor: -21.9 },
+    { id: 'b', data: '2026-12-05', desc: 'SPOTIFY', valor: -21.9 }
+  ];
+  const r = N.recorrentes(tx, { ate: '2026-12-31', chave: t => t.desc });
+  assert.equal(r.itens.length, 1);
+  assert.equal(r.itens[0].nova, false);
+  assert.equal(N.recorrentes(tx, { ate: '2026-11-30', chave: t => t.desc }).itens.length, 0);
+});

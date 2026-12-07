@@ -1325,6 +1325,10 @@ body.privado .spark .pt-v { filter: blur(4px); }
 .pv-aviso { margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: var(--neg); }
 .pv-det { margin-top: 4px; }
 .pv-det summary { cursor: pointer; font-size: 0.82rem; color: var(--mut); padding: 4px 0; }
+.fx-sub { font-size: 0.8rem; margin: 2px 0 8px; }
+.fx-sobe { background: var(--neg); color: #fff; }
+.fx-mais summary { cursor: pointer; font-size: 0.85rem; color: var(--mut); margin-top: 8px; }
+.fx-mais .fixas-lista { margin-top: 8px; }
 .pv-l { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--lin); font-size: 0.9rem; }
 .pv-l > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .pv-l small { display: block; font-size: 0.72rem; color: var(--mut); }

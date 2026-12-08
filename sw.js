@@ -1,5 +1,5 @@
 // Versão do app: a mesma de VERSAO (app.js) e dos ?v= do index.html (DECISOES.md, item 32).
-const V = '2.16.0';
+const V = '2.17.0';
 const CACHE = `bolso-v${V}`;
 // Arquivos do app com a versão no endereço; bibliotecas e ícones quase nunca mudam e vão sem.
 const DO_APP = ['tema.js', 'app.css', 'dados-padrao.js', 'nucleo.js', 'util.js', 'classificador.js', 'sugestoes.js', 'extrato-pdf.js', 'app.js'].map(a => `./${a}?v=${V}`);

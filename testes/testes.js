@@ -228,6 +228,16 @@
   igual('Ano: gastos somam os dois meses', ano.gastos, 250);
   igual('Ano: maior categoria é Moradia', ano.cats[0]?.[0], 'moradia');
 
+  // Parte de cada pessoa na categoria do ano (cartão "Onde mais gastou"): inteira, ou só a parte marcada
+  zerar();
+  B.state.lancamentos.push(
+    tx('2026-03-10', -1000, 'CLINICA SORRISO', { catId: 'saude', pessoas: ['pX'] }),
+    tx('2026-07-15', -600, 'PLANO SAUDE ALFA', { catId: 'saude', pessoas: ['pX'], partes: { pX: 50 } }),
+    tx('2026-11-02', -400, 'FARMACIA BEM', { catId: 'saude' }));
+  const anoP = B.resumoAno('2026');
+  igual('Ano: parte da pessoa em Saúde = 1.000 + metade de 600', anoP.porCatPes.saude?.pX, 1300);
+  igual('Ano: Saúde inteira continua 2.000', anoP.cats.find(c => c[0] === 'saude')?.[1], 2000);
+
   /* ---------- Sobra do reembolso ---------- */
   secao('Reembolso maior que o gasto (DECISOES 27)');
   zerar();
@@ -344,14 +354,14 @@
   secao('Segurança e organização');
   conferir('Limites da vaquinha não podem ser mudados por engano (POLITICA congelada)', Object.isFrozen(B.POLITICA) && Object.isFrozen(B.POLITICA.vaquinha));
   try {
-    const html = await (await fetch('../index.html')).text();
+    const html = await (await fetch('../index.html', { cache: 'no-store' })).text();
     conferir('index.html tem a trava connect-src \'self\'', /Content-Security-Policy[^>]*connect-src 'self'/.test(html));
     conferir('index.html não tem script embutido', !/<script>(?!\s*<\/script>)/.test(html));
     // DECISOES 32: arquivos com a versão no endereço, todos iguais a VERSAO e ao sw.js
     const locais = [...html.matchAll(/(?:src|href)="([^":]+\.(?:js|css))(\?v=([^"]*))?"/g)];
     const semVersao = locais.filter(m => m[3] !== B.VERSAO).map(m => m[1]);
     igual('Todo .js e .css do index.html tem ?v= igual a VERSAO', semVersao, []);
-    const sw = await (await fetch('../sw.js')).text();
+    const sw = await (await fetch('../sw.js', { cache: 'no-store' })).text();
     igual('sw.js tem a mesma versão do app', (sw.match(/const V = '([^']+)'/) || [])[1], B.VERSAO);
     const doApp = [...html.matchAll(/(?:src|href)="([^":?]+\.(?:js|css))\?v=/g)].map(m => m[1]).sort();
     const noSw = JSON.parse((sw.match(/const DO_APP = (\[[^\]]+\])/) || [, '[]'])[1].replace(/'/g, '"')).sort();

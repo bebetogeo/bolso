@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSAO = '2.16.0';
+  const VERSAO = '2.17.0';
 
   // Partes que moram em outros arquivos (carregados antes deste no index.html)
   const {
@@ -723,7 +723,7 @@
     const lista = state.lancamentos.filter(tx => ((tx.data || '').startsWith(ym) && doDia(tx)) || (tx.competencia === ym));
     const r = {
       lista, entrou: 0, saiu: 0, qtdEntrou: 0, qtdSaiu: 0, rendimentos: 0, fatura: 0, movLiq: 0,
-      compCartao: 0, gastos: 0, semCat: 0, porCat: {}, porSub: {}
+      compCartao: 0, gastos: 0, semCat: 0, porCat: {}, porSub: {}, porCatPes: {}
     };
 
     for (const tx of lista) {
@@ -764,6 +764,11 @@
         r.gastos += liq;
         r.porCat[cid] = (r.porCat[cid] || 0) + liq;
         if (cat && tx.subId) r.porSub[`${cid}:${tx.subId}`] = (r.porSub[`${cid}:${tx.subId}`] || 0) + liq;
+        // Parte de cada pessoa marcada no lançamento (em centavos), para mostrar quanto da categoria foi dela
+        for (const pid of tx.pessoas || []) {
+          const pc = r.porCatPes[cid] || (r.porCatPes[cid] = {});
+          pc[pid] = (pc[pid] || 0) + Math.round(liq * fracaoPessoa(tx, pid));
+        }
       }
     }
 
@@ -1159,13 +1164,23 @@
     const porCat = {};
     for (const l of linhas) for (const [cid, v] of Object.entries(l.porCat)) porCat[cid] = (porCat[cid] || 0) + cent(v);
     const cats = Object.entries(porCat).map(([cid, c]) => [cid, c / 100]).sort((a, b) => b[1] - a[1]);
+    // porCatPes já vem em centavos (só o ano soma; o mês não divide por 100)
+    const porCatPes = {};
+    for (const l of linhas) {
+      for (const [cid, ps] of Object.entries(l.porCatPes)) {
+        const dst = porCatPes[cid] || (porCatPes[cid] = {});
+        for (const [pid, c] of Object.entries(ps)) dst[pid] = (dst[pid] || 0) + c;
+      }
+    }
+    for (const ps of Object.values(porCatPes)) for (const pid of Object.keys(ps)) ps[pid] /= 100;
     return {
       linhas,
       entrou: somaR(linhas, l => l.entrou),
       saiu: somaR(linhas, l => l.saiu),
       gastos: somaR(linhas, l => l.gastos),
       sobra: somaR(linhas, l => l.sobra),
-      cats
+      cats,
+      porCatPes
     };
   }
 
@@ -1178,6 +1193,13 @@
     if (el.hidden) return;
     const n = r.linhas.length;
     const sinal = v => `${v < 0 ? '−' : ''}${moed(Math.abs(v), true)}`;
+    // Segunda linha: quanto da categoria foi de cada pessoa cadastrada (ex.: "Filho R$ 1.200,00 · 35%")
+    const dasPessoas = (cid, v) => state.pessoas
+      .map(p => [p, (r.porCatPes[cid] || {})[p.id] || 0])
+      .filter(([, pv]) => pv > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([p, pv]) => `${esc(p.nome)} ${moed(pv)} · ${Math.round((pv / (v || 1)) * 100)}%`)
+      .join(' &nbsp;|&nbsp; ');
     el.innerHTML = `
       <div class="cd-top"><p class="cd-tt">${ano} mês a mês</p></div>
       <table class="ano-tab">
@@ -1197,7 +1219,8 @@
       <p class="ano-sub">Onde mais gastou em ${ano} <small>(média de ${n} meses)</small></p>
       <ol class="mg-lista">${r.cats.slice(0, 6).map(([cid, v]) => `
         <li data-ano-cat="${esc(cid)}"><span class="mg-d"><span class="mg-n">${esc(cid === '__sem' ? 'Sem categoria' : labelCat(cid))}</span>
-          <small>${moed(v / n)} por mês · ${Math.round((v / (r.gastos || 1)) * 100)}% dos gastos</small></span>
+          <small>${moed(v / n)} por mês · ${Math.round((v / (r.gastos || 1)) * 100)}% dos gastos</small>
+          ${dasPessoas(cid, v) ? `<small class="ano-pes">${dasPessoas(cid, v)}</small>` : ''}</span>
           <span class="num">${moed(v)}</span></li>`).join('')}
       </ol>` : ''}`;
     $$('[data-ano-mes]', el).forEach(tr => {
